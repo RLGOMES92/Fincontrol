@@ -1997,7 +1997,7 @@ function renderizarVencimentosCheckin() {
     const chaveProxima = somarMeses(d.mesInicio, d.parcelasPagas);
     const [ay, am] = chaveProxima.split('-').map(Number);
     const dataProximaParcela = new Date(ay, am - 1, 5);
-    if (dataProximaParcela >= hoje && dataProximaParcela <= em7dias) itens.push(`💳 <strong>${d.nome}</strong> — parcela de ${formatarMoeda(d.valorParcela)}`);
+    if (dataProximaParcela >= hoje && dataProximaParcela <= em7dias) itens.push(`💳 <strong>${finiaEscapar(d.nome)}</strong> — parcela de ${formatarMoeda(d.valorParcela)}`);
   });
 
   fundos.forEach(f => {
