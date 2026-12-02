@@ -1069,6 +1069,7 @@ db.version(1).stores({
 
 let chaveMestraAtual = null;  // CryptoKey em memória — nunca persistida
 let contaAtiva = null;        // e-mail da conta atualmente desbloqueada
+let autenticacaoEmAndamento = false; // impede submits concorrentes de criação/desbloqueio
 
 function bufferParaBase64(buffer) { return btoa(String.fromCharCode(...new Uint8Array(buffer))); }
 function base64ParaBuffer(base64) { return Uint8Array.from(atob(base64), c => c.charCodeAt(0)); }
@@ -2287,69 +2288,88 @@ function mostrarErroBloqueio(msg) { const el = document.getElementById('bloqueio
 function inicializarFormularioCriarConta() {
   document.getElementById('form-criar-conta').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const nome = document.getElementById('criar-nome').value.trim();
-    const email = document.getElementById('criar-email').value.trim().toLowerCase();
-    const senha = document.getElementById('criar-senha').value;
-    const senhaConfirma = document.getElementById('criar-senha-confirma').value;
-
-    if (!nome || !email || senha.length < 6) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 6 caracteres.'); return; }
-    if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
-    if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
-
+    if (autenticacaoEmAndamento) return;
+    autenticacaoEmAndamento = true;
+    const botao = e.currentTarget.querySelector('[type="submit"]');
+    if (botao) botao.disabled = true;
     try {
+      const nome = document.getElementById('criar-nome').value.trim();
+      const email = document.getElementById('criar-email').value.trim().toLowerCase();
+      const senha = document.getElementById('criar-senha').value;
+      const senhaConfirma = document.getElementById('criar-senha-confirma').value;
+
+      if (!nome || !email || senha.length < 6) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 6 caracteres.'); return; }
+      if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
+      if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
+
       const salt = crypto.getRandomValues(new Uint8Array(16));
       chaveMestraAtual = await derivarChave(senha, salt);
       contaAtiva = email;
       const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
       await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
+
+      if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
+        chaveMestraAtual = null;
+        contaAtiva = null;
+        await iniciarAppSeguro();
+        return;
+      }
+      await finalizarDesbloqueio(nome);
     } catch (erro) {
-      console.error('Não foi possível criar a conta no armazenamento local:', erro);
+      console.error('Falha ao criar conta FinControl:', erro);
       chaveMestraAtual = null;
       contaAtiva = null;
-      mostrarErroBloqueio('Não foi possível criar a conta neste navegador. Nenhum dado financeiro foi migrado. Verifique o espaço disponível e tente novamente.');
-      return;
+      mostrarErroBloqueio('Não foi possível criar ou abrir a conta. Os dados antigos foram preservados; verifique o armazenamento e tente novamente.');
+    } finally {
+      autenticacaoEmAndamento = false;
+      if (botao) botao.disabled = false;
     }
-
-    if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
-      chaveMestraAtual = null;
-      contaAtiva = null;
-      await iniciarAppSeguro();
-      return;
-    }
-
-    await finalizarDesbloqueio(nome);
   });
 }
 
 function inicializarFormularioDesbloquear() {
   document.getElementById('form-desbloquear').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const email = e.target.dataset.email;
-    const senha = document.getElementById('desbloquear-senha').value;
-    const conta = await db.contas.get(email);
-    if (!conta) { mostrarErroBloqueio('Conta não encontrada.'); return; }
-
-    const salt = base64ParaBuffer(conta.salt);
-    const chaveTentativa = await derivarChave(senha, salt);
+    if (autenticacaoEmAndamento) return;
+    autenticacaoEmAndamento = true;
+    const botao = e.currentTarget.querySelector('[type="submit"]');
+    if (botao) botao.disabled = true;
     const chaveAnterior = chaveMestraAtual;
-    chaveMestraAtual = chaveTentativa;
     try {
-      const resultado = await descriptografarValor(conta.verificacao);
-      if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
+      const email = e.currentTarget.dataset.email;
+      const senha = document.getElementById('desbloquear-senha').value;
+      const conta = await db.contas.get(email);
+      if (!conta) { mostrarErroBloqueio('Conta não encontrada.'); return; }
+
+      const salt = base64ParaBuffer(conta.salt);
+      const chaveTentativa = await derivarChave(senha, salt);
+      chaveMestraAtual = chaveTentativa;
+      try {
+        const resultado = await descriptografarValor(conta.verificacao);
+        if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
+      } catch (erro) {
+        chaveMestraAtual = chaveAnterior;
+        mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
+        return;
+      }
+      contaAtiva = email;
+      if (localStorage.getItem('f_migracao_pendente_email') === email &&
+          !(await migrarDadosAntigosParaContaAtual())) {
+        chaveMestraAtual = null;
+        contaAtiva = null;
+        await iniciarAppSeguro();
+        return;
+      }
+      await finalizarDesbloqueio(conta.nome);
     } catch (erro) {
+      console.error('Falha ao desbloquear conta FinControl:', erro);
       chaveMestraAtual = chaveAnterior;
-      mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
-      return;
-    }
-    contaAtiva = email;
-    if (localStorage.getItem('f_migracao_pendente_email') === email &&
-        !(await migrarDadosAntigosParaContaAtual())) {
-      chaveMestraAtual = null;
       contaAtiva = null;
-      await iniciarAppSeguro();
-      return;
+      mostrarErroBloqueio('Não foi possível abrir a conta. Os dados foram preservados; verifique o armazenamento e tente novamente.');
+    } finally {
+      autenticacaoEmAndamento = false;
+      if (botao) botao.disabled = false;
     }
-    finalizarDesbloqueio(conta.nome);
   });
 }
 
