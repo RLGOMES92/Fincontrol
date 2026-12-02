@@ -1175,8 +1175,8 @@ async function carregarTudoDoBanco() {
     reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
     cofreTotal = 0; valorHora = 0; checkinUltimo = null; chavesImportadas = [];
     document.getElementById('tela-bloqueio').style.display = 'flex';
-    mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
     await mostrarSelecaoContas();
+    mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
     return false;
   }
 }
