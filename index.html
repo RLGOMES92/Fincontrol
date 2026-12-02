@@ -1226,6 +1226,8 @@ function alternarPrivacidade() {
   localStorage.setItem('f_privacidade', privacidadeAtiva);
   aplicarPrivacidadeSalva();
   atualizarTudo(); atualizarPotesUI(); atualizarReservaUI(); atualizarFundosUI();
+  const relatorio = document.getElementById('finia-resultado');
+  if (relatorio) relatorio.innerHTML = '<div class="text-secondary small">Relatório fechado ao alterar o modo privacidade. Gere novamente a análise para exibi-la com os valores protegidos.</div>';
 }
 
 /* ==================================================================
@@ -1556,10 +1558,12 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
   const nome = document.getElementById('d-nome').value;
   const categoria = document.getElementById('d-categoria').value;
   const mesInicio = document.getElementById('d-mes-inicio').value || chaveMesAtual();
-  const taxaJuros = parseFloat(document.getElementById('d-taxa-juros').value) || 0;
+  const taxaJurosCampo = document.getElementById('d-taxa-juros').value.trim();
+  const taxaJurosInformada = taxaJurosCampo !== '';
+  const taxaJuros = taxaJurosInformada ? Number(taxaJurosCampo) : null;
 
   const finalizarDivida = () => {
-    dividas.push({ id: Date.now(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros });
+    dividas.push({ id: Date.now(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros, taxaJurosInformada });
     salvar('dividas', dividas);
     document.getElementById('form-divida').reset();
     document.getElementById('d-mes-inicio').value = chaveMesAtual();
@@ -2582,10 +2586,25 @@ function finiaCategorias(lancamentos) {
     {nome:'Lazer e diversos', termos:[]}
   ];
   const totais = grupos.map(function(g){return {nome:g.nome,valor:0};});
+  const normalizar=function(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();};
+  const categoriaExplicita={
+    'moradia':0,'moradia e contas':0,'casa':0,'contas':0,'alimentacao':1,'transporte':2,
+    'saude':3,'educacao':3,'saude e educacao':3,'lazer':4,'diversos':4,'outros':4
+  };
+  const regras=[
+    {i:0,re:/\b(moradia|aluguel|condominio|agua|luz|energia|gas(?!olina)|internet|telefone|casa)\b/},
+    {i:1,re:/\b(alimentacao|mercado|supermercado|restaurante|delivery|ifood|lanche|comida|padaria)\b/},
+    {i:2,re:/\b(transporte|uber|99|combustivel|gasolina|posto|onibus|metro|estacionamento|carro)\b/},
+    {i:3,re:/\b(saude|farmacia|medic|escola|educacao|curso|faculdade|dentista)\b/}
+  ];
   lancamentos.filter(function(t){return t.tipo==='gasto';}).forEach(function(t){
-    const texto=(String(t.categoria||'')+' '+String(t.desc||'')).toLowerCase();
-    let indice=grupos.findIndex(function(g,i){return i<4 && g.termos.some(function(k){return texto.includes(k);});});
-    if(indice<0) indice=4;
+    const cat=normalizar(t.categoria);
+    let indice=Object.prototype.hasOwnProperty.call(categoriaExplicita,cat)?categoriaExplicita[cat]:-1;
+    if(indice<0){
+      const texto=normalizar(t.desc);
+      const regra=regras.find(function(r){return r.re.test(texto);});
+      indice=regra?regra.i:4;
+    }
     totais[indice].valor+=Number(t.valor)||0;
   });
   return totais;
@@ -2631,12 +2650,15 @@ function finiaRaioX(b) {
 }
 function finiaVazamentos(b) {
   const lista=b.periodo.filter(function(t){return t.tipo==='gasto';});
-  const padroes=['assinatura','streaming','netflix','spotify','youtube premium','prime','disney','tarifa','anuidade','manutenção de conta','delivery','ifood','rappi','uber eats','parcel'];
-  const achados=lista.filter(function(t){const s=(String(t.desc||'')+' '+String(t.categoria||'')).toLowerCase();return padroes.some(function(p){return s.includes(p);});});
+  const textoDe=function(t){return String(t.desc||'')+' '+String(t.categoria||'');};
+  const ehAssinatura=function(s){return /assinatura|streaming|netflix|spotify|youtube premium|amazon prime|prime video|prime music|prime gaming|disney/i.test(s);};
+  const ehTarifa=function(s){return /tarifa|anuidade|manutencao de conta/i.test(s);};
+  const ehDelivery=function(s){return /delivery|ifood|rappi|uber eats/i.test(s);};
   const soma=function(arr){return arr.reduce(function(s,t){return s+(Number(t.valor)||0);},0);};
-  const assin=achados.filter(function(t){return /assinatura|streaming|netflix|spotify|youtube premium|prime|disney/i.test((t.desc||'')+' '+(t.categoria||''));});
-  const tarifas=achados.filter(function(t){return /tarifa|anuidade|manutenção de conta/i.test((t.desc||'')+' '+(t.categoria||''));});
-  const delivery=achados.filter(function(t){return /delivery|ifood|rappi|uber eats/i.test((t.desc||'')+' '+(t.categoria||''));});
+  const assin=lista.filter(function(t){return ehAssinatura(textoDe(t));});
+  const tarifas=lista.filter(function(t){const s=textoDe(t);return !ehAssinatura(s)&&ehTarifa(s);});
+  const delivery=lista.filter(function(t){const s=textoDe(t);return !ehAssinatura(s)&&!ehTarifa(s)&&ehDelivery(s);});
+  const achados=lista.filter(function(t){const s=textoDe(t);return ehAssinatura(s)||ehTarifa(s)||ehDelivery(s);});
   const recorrentes={}; lista.forEach(function(t){const k=String(t.desc||'').toLowerCase().trim();if(k)recorrentes[k]=(recorrentes[k]||0)+1;});
   const repetidos=Object.keys(recorrentes).filter(function(k){return recorrentes[k]>=2;});
   const linhas=[];
@@ -2655,13 +2677,14 @@ function finiaDividas() {
   const extra=Math.max(0,Number(document.getElementById('finia-extra').value)||0);
   const dados=ativas.map(function(d){
     const restantes=Math.max(0,Number(d.parcelas)-Number(d.parcelasPagas));
-    return {nome:d.nome,restantes:restantes,parcela:Number(d.valorParcela)||0,juros:Number(d.taxaJuros)||0,total:(Number(d.valorParcela)||0)*restantes};
+    const taxaConhecida=d.taxaJurosInformada===true || (d.taxaJurosInformada!==false && Number(d.taxaJuros)>0);
+    return {nome:d.nome,restantes:restantes,parcela:Number(d.valorParcela)||0,juros:taxaConhecida?Number(d.taxaJuros):null,taxaConhecida:taxaConhecida,total:(Number(d.valorParcela)||0)*restantes};
   });
   const neve=dados.slice().sort(function(a,b){return a.total-b.total;});
-  const avalanche=dados.slice().sort(function(a,b){return b.juros-a.juros;});
-  const tabela=function(lista){return '<ol>'+lista.map(function(d){return '<li class="mb-2"><strong>'+finiaEscapar(d.nome)+'</strong> — '+finiaMoeda(d.total)+' em parcelas contratuais restantes; '+d.restantes+' parcelas de '+finiaMoeda(d.parcela)+'; juros informados: '+d.juros.toFixed(2)+'% a.m.</li>';}).join('')+'</ol>';};
+  const avalanche=dados.slice().sort(function(a,b){if(a.taxaConhecida!==b.taxaConhecida)return a.taxaConhecida?-1:1;return (b.juros||0)-(a.juros||0);});
+  const tabela=function(lista){return '<ol>'+lista.map(function(d){return '<li class="mb-2"><strong>'+finiaEscapar(d.nome)+'</strong> — '+finiaMoeda(d.total)+' em parcelas contratuais restantes; '+d.restantes+' parcelas de '+finiaMoeda(d.parcela)+'; juros '+(d.taxaConhecida?d.juros.toFixed(2)+'% a.m.':'não informados')+'.</li>';}).join('')+'</ol>';};
   const saldo=dados.reduce(function(s,d){return s+d.total;},0);
-  const semTaxa=dados.every(function(d){return d.juros<=0;});
+  const semTaxa=dados.some(function(d){return !d.taxaConhecida;});
   return finiaCard('Bola de Neve x Avalanche',
     '<p><strong>Extra mensal informado:</strong> '+finiaMoeda(extra)+'. Direcione esse valor para a dívida prioritária, mantendo as parcelas mínimas das demais.</p>'+
     '<div class="row g-3"><div class="col-md-6"><h6>Bola de Neve — menor total contratual restante</h6>'+tabela(neve)+'</div><div class="col-md-6"><h6>Avalanche — maior taxa informada</h6>'+tabela(avalanche)+'</div></div>'+
