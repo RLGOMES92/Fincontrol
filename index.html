@@ -1760,19 +1760,22 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
   } else { finalizarDivida(); }
 });
 
-function pagarParcela(id) {
+async function pagarParcela(id) {
   const divida = dividas.find(d => d.id === id);
-  if (divida && divida.parcelasPagas < divida.parcelas) {
-    const proximaParcelaNum = divida.parcelasPagas + 1;
-    const nomeSugestao = `Parcela ${proximaParcelaNum}/${divida.parcelas} - ${divida.nome}`;
-    const nomeGastoDigitado = prompt("Escreva o nome/descrição para este gasto da parcela:", nomeSugestao);
-    if (nomeGastoDigitado === null) return;
-    divida.parcelasPagas++;
-    transacoes.push({ id: Date.now(), tipo: 'gasto', valor: divida.valorParcela, categoria: 'Outros', data: new Date().toISOString().split('T')[0], desc: nomeGastoDigitado.trim() || nomeSugestao });
-    salvarTransacoes();
-    salvar('dividas', dividas);
-    atualizarTudo();
+  if (!divida || divida.parcelasPagas >= divida.parcelas) return;
+  const dividasAnteriores = dividas.map(d => ({ ...d }));
+  const transacoesAnteriores = transacoes.slice();
+  const proximaParcelaNum = divida.parcelasPagas + 1;
+  const nomeSugestao = `Parcela ${proximaParcelaNum}/${divida.parcelas} - ${divida.nome}`;
+  const nomeGastoDigitado = prompt("Escreva o nome/descrição para este gasto da parcela:", nomeSugestao);
+  if (nomeGastoDigitado === null) return;
+  divida.parcelasPagas++;
+  transacoes.push({ id: Date.now(), tipo: 'gasto', valor: divida.valorParcela, categoria: 'Outros', data: new Date().toISOString().split('T')[0], desc: nomeGastoDigitado.trim() || nomeSugestao });
+  if (!(await salvarLote([{ base: 'transacoes', valor: transacoes }, { base: 'dividas', valor: dividas }]))) {
+    dividas = dividasAnteriores;
+    transacoes = transacoesAnteriores;
   }
+  atualizarTudo();
 }
 function deletarDivida(id){ dividas = dividas.filter(d => d.id !== id); salvar('dividas', dividas); atualizarTudo(); }
 
@@ -2741,17 +2744,28 @@ function exibirPreviewExtrato(linhas) {
 }
 function marcarTodosPreview(valor) { previewExtratoAtual.forEach((_, i) => { document.getElementById('preview-check-' + i).checked = valor; }); }
 
-function confirmarImportacaoExtrato() {
+async function confirmarImportacaoExtrato() {
   let importadas = 0;
+  const transacoesAnteriores = transacoes.slice();
+  const chavesAnteriores = chavesImportadas.slice();
+  const novasTransacoes = transacoes.slice();
+  const novasChaves = chavesImportadas.slice();
   previewExtratoAtual.forEach((l, i) => {
     if (!document.getElementById('preview-check-' + i).checked) return;
     const categoriaEscolhida = document.getElementById('preview-cat-' + i).value;
-    transacoes.push({ id: Date.now() + i, tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
-    chavesImportadas.push(l.idUnico);
+    novasTransacoes.push({ id: Date.now() + i, tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
+    novasChaves.push(l.idUnico);
     importadas++;
   });
-  salvarTransacoes();
-  salvar('chaves_importadas', chavesImportadas);
+  if (!importadas) { cancelarImportacaoExtrato(); return; }
+  if (!(await salvarLote([{ base: 'transacoes', valor: novasTransacoes }, { base: 'chaves_importadas', valor: novasChaves }]))) {
+    transacoes = transacoesAnteriores;
+    chavesImportadas = chavesAnteriores;
+    atualizarTudo();
+    return;
+  }
+  transacoes = novasTransacoes;
+  chavesImportadas = novasChaves;
   cancelarImportacaoExtrato();
   atualizarTudo();
   exibirAlertaRobo('Importação concluída', `${importadas} transações importadas do extrato com sucesso.`, 'atencao');
