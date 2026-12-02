@@ -2588,6 +2588,7 @@ function finiaEscapar(valor) {
   });
 }
 function finiaIdSeguro(valor) {
+  if (valor === null || valor === undefined || valor === '') return -1;
   const numero = Number(valor);
   return Number.isSafeInteger(numero) && numero >= 0 ? numero : -1;
 }
