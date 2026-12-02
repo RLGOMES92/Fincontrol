@@ -1616,7 +1616,7 @@ function renderizarDividas() {
         <div class="item"><b>Valor da Parcela</b><span>${formatarMoeda(d.valorParcela)}</span></div>
         <div class="item"><b>Valor Restante</b><span style="color:${quitada ? 'var(--green)' : 'var(--amber)'};">${quitada ? formatarMoeda(0) : formatarMoeda(valorRestante)}</span></div>
         <div class="item"><b>Quitação Estimada</b><span style="font-size:.8rem;">${quitada ? '—' : dataQuitacao}</span></div>
-        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${d.taxaJuros ? d.taxaJuros.toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${d.id})"></i>` : ''}</span></div>
+        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${(d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0)) ? Number(d.taxaJuros).toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${d.id})"></i>` : ''}</span></div>
       </div>
       <div class="d-flex gap-2 mt-2">
         ${!quitada ? `<button class="btn btn-sm btn-success p-1 px-2" onclick="pagarParcela(${d.id})"><i class="bi bi-check-circle"></i> Pagar Parcela</button>
@@ -1630,7 +1630,9 @@ function renderizarDividas() {
 function editarTaxaJuros(id) {
   const divida = dividas.find(d => d.id === id);
   if (!divida) return;
-  const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, divida.taxaJuros || 0));
+  const taxaAtualConhecida = divida.taxaJurosInformada === true || (divida.taxaJurosInformada !== false && Number(divida.taxaJuros) > 0);
+  const valorInicial = taxaAtualConhecida ? String(divida.taxaJuros) : '';
+  const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, valorInicial));
   if (isNaN(novaTaxa) || novaTaxa < 0) return;
   divida.taxaJuros = novaTaxa;
   divida.taxaJurosInformada = true;
