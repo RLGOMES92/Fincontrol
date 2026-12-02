@@ -1618,12 +1618,12 @@ function renderizarDividas() {
         <div class="item"><b>Valor da Parcela</b><span>${formatarMoeda(d.valorParcela)}</span></div>
         <div class="item"><b>Valor Restante</b><span style="color:${quitada ? 'var(--green)' : 'var(--amber)'};">${quitada ? formatarMoeda(0) : formatarMoeda(valorRestante)}</span></div>
         <div class="item"><b>Quitação Estimada</b><span style="font-size:.8rem;">${quitada ? '—' : dataQuitacao}</span></div>
-        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${(d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0)) ? Number(d.taxaJuros).toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${d.id})"></i>` : ''}</span></div>
+        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${(d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0)) ? Number(d.taxaJuros).toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${finiaIdSeguro(d.id)})"></i>` : ''}</span></div>
       </div>
       <div class="d-flex gap-2 mt-2">
-        ${!quitada ? `<button class="btn btn-sm btn-success p-1 px-2" onclick="pagarParcela(${d.id})"><i class="bi bi-check-circle"></i> Pagar Parcela</button>
-        <button class="btn btn-sm btn-secondary p-1 px-2" onclick="abrirCronogramaDivida(${d.id})"><i class="bi bi-calendar-week"></i> Cronograma</button>` : ''}
-        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarDivida(${d.id})"><i class="bi bi-trash"></i></button>
+        ${!quitada ? `<button class="btn btn-sm btn-success p-1 px-2" onclick="pagarParcela(${finiaIdSeguro(d.id)})"><i class="bi bi-check-circle"></i> Pagar Parcela</button>
+        <button class="btn btn-sm btn-secondary p-1 px-2" onclick="abrirCronogramaDivida(${finiaIdSeguro(d.id)})"><i class="bi bi-calendar-week"></i> Cronograma</button>` : ''}
+        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarDivida(${finiaIdSeguro(d.id)})"><i class="bi bi-trash"></i></button>
       </div>
     </div>`;
   }).join('');
@@ -1959,8 +1959,8 @@ function atualizarFundosUI() {
           : `<span class="fundo-mensal-necessario">Guarde ${formatarMoeda(mensalNecessario)}/mês</span>`}
       </div>
       <div class="d-flex gap-2 mt-2">
-        ${!completo ? `<button class="btn btn-sm btn-purple p-1 px-2" onclick="aportarFundo(${f.id})"><i class="bi bi-plus-circle"></i> Guardar Valor</button>` : ''}
-        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarFundo(${f.id})"><i class="bi bi-trash"></i></button>
+        ${!completo ? `<button class="btn btn-sm btn-purple p-1 px-2" onclick="aportarFundo(${finiaIdSeguro(f.id)})"><i class="bi bi-plus-circle"></i> Guardar Valor</button>` : ''}
+        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarFundo(${finiaIdSeguro(f.id)})"><i class="bi bi-trash"></i></button>
       </div>
     </div>`;
   }).join('');
@@ -2587,6 +2587,10 @@ function finiaEscapar(valor) {
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
   });
 }
+function finiaIdSeguro(valor) {
+  const numero = Number(valor);
+  return Number.isSafeInteger(numero) && numero >= 0 ? numero : -1;
+}
 function finiaMoeda(valor) { return privacidadeAtiva ? '••••••' : formatarMoeda(Number.isFinite(valor) ? valor : 0); }
 function finiaPeriodo() {
   const agora = new Date();
@@ -2796,7 +2800,7 @@ function atualizarTudo() {
       <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${finiaEscapar(String(t.tipo || ''))}</span></td>
       <td class="fw-medium">${finiaEscapar(t.desc)}</td><td>${finiaEscapar(t.categoria)}</td><td><span class="text-secondary" style="font-size:.8rem;">${finiaEscapar(t.conta || '—')}</span></td><td>${finiaEscapar(String(t.data || '').split('-').reverse().join('/'))}</td>
       <td class="fw-bold" style="color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(t.valor)}</td>
-      <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${t.id})"><i class="bi bi-trash"></i></button></td>
+      <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${finiaIdSeguro(t.id)})"><i class="bi bi-trash"></i></button></td>
     </tr>`;
   });
 
