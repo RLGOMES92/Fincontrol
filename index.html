@@ -1404,9 +1404,10 @@ async function listarBackupsDoDrive() {
     if (arquivos.length === 0) { document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-secondary mb-0">Nenhum backup encontrado no Drive ainda.</p>'; return; }
     document.getElementById('lista-drive-backups').innerHTML = arquivos.map(a => `
       <div class="drive-backup-item">
-        <div><div class="nome">${a.name}</div><div class="data">${new Date(a.createdTime).toLocaleString('pt-BR')}</div></div>
-        <button class="btn btn-sm btn-primary" onclick="restaurarBackupDoDrive('${a.id}')"><i class="bi bi-cloud-download-fill"></i> Restaurar</button>
+        <div><div class="nome">${finiaEscapar(a.name)}</div><div class="data">${new Date(a.createdTime).toLocaleString('pt-BR')}</div></div>
+        <button class="btn btn-sm btn-primary" data-restaurar-backup="${finiaEscapar(a.id)}"><i class="bi bi-cloud-download-fill"></i> Restaurar</button>
       </div>`).join('');
+    document.querySelectorAll('[data-restaurar-backup]').forEach(btn => btn.addEventListener('click', () => restaurarBackupDoDrive(btn.dataset.restaurarBackup)));
   } catch (erro) {
     console.error('Erro ao listar backups do Drive:', erro);
     document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-danger mb-0">Erro ao acessar o Google Drive.</p>';
@@ -1752,7 +1753,7 @@ function compararEstrategiasQuitacao() {
 function abrirCronogramaDivida(id) {
   const divida = dividas.find(d => d.id === id);
   if (!divida) return;
-  document.getElementById('cronogramaTitulo').innerHTML = `<i class="bi bi-calendar-week icon-glow"></i> Cronograma — ${divida.nome}`;
+  document.getElementById('cronogramaTitulo').innerHTML = `<i class="bi bi-calendar-week icon-glow"></i> Cronograma — ${finiaEscapar(divida.nome)}`;
   let linhas = '';
   for (let i = 1; i <= divida.parcelas; i++) {
     const chaveParcela = somarMeses(divida.mesInicio, i - 1);
@@ -1946,7 +1947,7 @@ function atualizarFundosUI() {
 
     return `<div class="fundo-card">
       <div class="fundo-topo">
-        <div class="fundo-nome">${f.nome}</div>
+        <div class="fundo-nome">${finiaEscapar(f.nome)}</div>
         <div class="fundo-prazo">Vencimento: ${nomeMesChave(f.mesVencimento)}</div>
       </div>
       <div class="progresso-wrap mb-2"><div class="progresso-fill" style="width:${Math.min(100,pct)}%; background:${completo ? 'var(--grad-green)' : 'var(--grad-purple)'};"></div></div>
@@ -2002,7 +2003,7 @@ function renderizarVencimentosCheckin() {
   fundos.forEach(f => {
     const [y,m] = f.mesVencimento.split('-').map(Number);
     const dataVenc = new Date(y, m-1, 1);
-    if (dataVenc >= hoje && dataVenc <= em7dias && f.valorGuardado < f.valorTotal) itens.push(`📦 <strong>${f.nome}</strong> — vence este mês, faltam ${formatarMoeda(f.valorTotal - f.valorGuardado)}`);
+    if (dataVenc >= hoje && dataVenc <= em7dias && f.valorGuardado < f.valorTotal) itens.push(`📦 <strong>${finiaEscapar(f.nome)}</strong> — vence este mês, faltam ${formatarMoeda(f.valorTotal - f.valorGuardado)}`);
   });
 
   const container = document.getElementById('ck-lista-vencimentos');
@@ -2109,9 +2110,11 @@ async function mostrarSelecaoContas() {
   document.getElementById('bloqueio-erro').style.display = 'none';
   document.getElementById('bloqueio-selecao-contas').style.display = 'block';
   const contas = await db.contas.toArray();
-  document.getElementById('lista-contas-bloqueio').innerHTML = contas.map(c =>
-    `<button type="button" class="conta-item-btn" onclick="mostrarTelaDesbloquear('${c.email.replace(/'/g, "\\'")}')"><i class="bi bi-person-circle"></i> <span>${c.nome}<br><small class="text-secondary">${c.email}</small></span></button>`
+  const listaContas = document.getElementById('lista-contas-bloqueio');
+  listaContas.innerHTML = contas.map(c =>
+    `<button type="button" class="conta-item-btn" data-email-conta="${finiaEscapar(c.email)}"><i class="bi bi-person-circle"></i> <span>${finiaEscapar(c.nome)}<br><small class="text-secondary">${finiaEscapar(c.email)}</small></span></button>`
   ).join('');
+  listaContas.querySelectorAll('[data-email-conta]').forEach(btn => btn.addEventListener('click', () => mostrarTelaDesbloquear(btn.dataset.emailConta)));
 }
 
 function mostrarTelaDesbloquear(email) {
@@ -2403,7 +2406,7 @@ function exibirMapeamentoManual(linhasBrutas, delimitador, cabecalho) {
   document.getElementById('preview-extrato').style.display = 'none';
   ['map-col-data','map-col-desc','map-col-valor'].forEach((id, i) => {
     const select = document.getElementById(id);
-    select.innerHTML = cabecalho.map((c, idx) => `<option value="${idx}" ${idx === i ? 'selected' : ''}>${c || 'Coluna ' + (idx+1)}</option>`).join('');
+    select.innerHTML = cabecalho.map((c, idx) => `<option value="${idx}" ${idx === i ? 'selected' : ''}>${finiaEscapar(c || 'Coluna ' + (idx+1))}</option>`).join('');
   });
   document.getElementById('mapeamento-csv').dataset.linhas = JSON.stringify(linhasBrutas);
   document.getElementById('mapeamento-csv').dataset.delimitador = delimitador;
@@ -2475,8 +2478,8 @@ function exibirPreviewExtrato(linhas) {
     <tr class="${l.duplicata ? 'linha-duplicata' : ''}">
       <td><input type="checkbox" class="form-check-input" id="preview-check-${i}" ${l.duplicata ? '' : 'checked'}></td>
       <td>${l.data.split('-').reverse().join('/')}</td>
-      <td>${l.desc}${l.duplicata ? ' <span class="badge-duplicata">possível duplicata</span>' : ''}</td>
-      <td><select class="form-select form-select-sm" id="preview-cat-${i}">${CATEGORIAS_DISPONIVEIS.map(c => `<option ${c === l.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></td>
+      <td>${finiaEscapar(l.desc)}${l.duplicata ? ' <span class="badge-duplicata">possível duplicata</span>' : ''}</td>
+      <td><select class="form-select form-select-sm" id="preview-cat-${i}">${CATEGORIAS_DISPONIVEIS.map(c => `<option ${c === l.categoria ? 'selected' : ''}>${finiaEscapar(c)}</option>`).join('')}</select></td>
       <td style="color:${l.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(l.valor)}</td>
       <td>${l.tipo === 'ganho' ? '🟢 Ganho' : '🔴 Gasto'}</td>
       <td></td>
@@ -2558,13 +2561,13 @@ function renderizarCompromissosFixos() {
 
   let html = dividasAtivas.map(d => {
     const restantes = d.parcelas - d.parcelasPagas;
-    return `<div class="compromisso-item"><div><div class="nome">💳 ${d.nome}</div><div class="meses-restantes">Faltam ${restantes} ${restantes === 1 ? 'mês' : 'meses'}</div></div><div class="valor">${formatarMoeda(d.valorParcela)}/mês</div></div>`;
+    return `<div class="compromisso-item"><div><div class="nome">💳 ${finiaEscapar(d.nome)}</div><div class="meses-restantes">Faltam ${restantes} ${restantes === 1 ? 'mês' : 'meses'}</div></div><div class="valor">${formatarMoeda(d.valorParcela)}/mês</div></div>`;
   }).join('');
 
   html += fundosAtivos.map(f => {
     const mesesRestantes = Math.max(1, diferencaMeses(chaveMesAtual(), f.mesVencimento));
     const mensal = Math.max(0, f.valorTotal - f.valorGuardado) / mesesRestantes;
-    return `<div class="compromisso-item"><div><div class="nome">📦 ${f.nome}</div><div class="meses-restantes">Vence em ${nomeMesChave(f.mesVencimento)}</div></div><div class="valor">${formatarMoeda(mensal)}/mês</div></div>`;
+    return `<div class="compromisso-item"><div><div class="nome">📦 ${finiaEscapar(f.nome)}</div><div class="meses-restantes">Vence em ${nomeMesChave(f.mesVencimento)}</div></div><div class="valor">${formatarMoeda(mensal)}/mês</div></div>`;
   }).join('');
 
   container.innerHTML = html;
@@ -2790,7 +2793,7 @@ function atualizarTudo() {
   transacoes.slice().reverse().forEach(t => {
     tBody.innerHTML += `<tr>
       <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${t.tipo.toUpperCase()}</span></td>
-      <td class="fw-medium">${t.desc}</td><td>${t.categoria}</td><td><span class="text-secondary" style="font-size:.8rem;">${t.conta || '—'}</span></td><td>${t.data.split('-').reverse().join('/')}</td>
+      <td class="fw-medium">${finiaEscapar(t.desc)}</td><td>${finiaEscapar(t.categoria)}</td><td><span class="text-secondary" style="font-size:.8rem;">${finiaEscapar(t.conta || '—')}</span></td><td>${t.data.split('-').reverse().join('/')}</td>
       <td class="fw-bold" style="color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(t.valor)}</td>
       <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${t.id})"><i class="bi bi-trash"></i></button></td>
     </tr>`;
