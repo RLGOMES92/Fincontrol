@@ -1098,16 +1098,45 @@ async function descriptografarValor(registro) {
 /* Gravação/leitura assíncronas — usadas em todo o app no lugar do antigo localStorage.
    Continuam com os mesmos nomes (salvar/carregar) para não exigir reescrever
    cada módulo (transações, dívidas, potes, reserva, fundos...). */
+// Serializa gravações da mesma chave para impedir que uma operação antiga,
+// concluída mais tarde, sobrescreva uma edição mais recente.
+const filasGravacaoCofre = new Map();
+
 async function salvar(base, valor) {
   if (!chaveMestraAtual || !contaAtiva) return false;
-  try {
-    const registro = await criptografarValor(valor);
-    await db.cofre.put({ conta: contaAtiva, chave: base, ...registro });
+
+  // Captura a identidade e a chave desta operação antes de entrar na fila.
+  // Se o usuário trocar de conta enquanto ela aguarda, a gravação continua
+  // vinculada à conta original, nunca à conta que estiver ativa depois.
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const valorOperacao = JSON.stringify(valor);
+  if (valorOperacao === undefined) return false;
+
+  const idFila = emailOperacao + '|' + base;
+  const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
+  const tarefa = anterior.catch(() => {}).then(async () => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const dados = new TextEncoder().encode(valorOperacao);
+    const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveOperacao, dados);
+    await db.cofre.put({
+      conta: emailOperacao,
+      chave: base,
+      iv: bufferParaBase64(iv),
+      dados: bufferParaBase64(cifrado)
+    });
     return true;
+  });
+
+  filasGravacaoCofre.set(idFila, tarefa);
+  try {
+    return await tarefa;
   } catch (erro) {
     console.error('Erro ao salvar no cofre criptografado:', erro);
-    avisarErroArmazenamento();
+    if (contaAtiva === emailOperacao) avisarErroArmazenamento();
     return false;
+  } finally {
+    if (filasGravacaoCofre.get(idFila) === tarefa) filasGravacaoCofre.delete(idFila);
   }
 }
 async function carregar(base, valorPadrao) {
