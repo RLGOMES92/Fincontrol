@@ -2111,15 +2111,30 @@ function existemDadosAntigosNoLocalStorage() {
 }
 async function migrarDadosAntigosParaContaAtual() {
   const id = localStorage.getItem('f_usuario_logado') || 'visitante';
-  for (const base of BASES_CONHECIDAS) {
-    const bruto = localStorage.getItem(`dados_${id}_${base}`);
-    if (bruto !== null) {
-      try { await salvar(base, JSON.parse(bruto)); } catch (e) { console.error('Falha ao migrar', base, e); }
-    }
-  }
-  BASES_CONHECIDAS.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
-}
+  const chavesMigradas = [];
 
+  // Primeiro copia e confirma cada registro no cofre criptografado.
+  // Se qualquer leitura, conversão ou gravação falhar, preserva TODO o legado.
+  try {
+    for (const base of BASES_CONHECIDAS) {
+      const bruto = localStorage.getItem(`dados_${id}_${base}`);
+      if (bruto === null) continue;
+
+      const valor = JSON.parse(bruto);
+      const salvo = await salvar(base, valor);
+      if (!salvo) throw new Error('Não foi possível confirmar a gravação de ' + base);
+      chavesMigradas.push(base);
+    }
+  } catch (erro) {
+    console.error('Migração interrompida; os dados antigos foram preservados:', erro);
+    alert('Não foi possível concluir a migração dos dados antigos. A cópia original foi preservada neste navegador. Verifique o espaço disponível e tente novamente antes de limpar os dados do navegador.');
+    return false;
+  }
+
+  // Só remove as fontes depois que todas as gravações foram confirmadas.
+  chavesMigradas.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
+  return true;
+}
 /* Decide qual tela mostrar ao carregar o app: seleção de conta(s)
    existentes, ou criação da primeira conta (com aviso de migração
    se houver dados antigos do FinControl 2.0 neste navegador). */
