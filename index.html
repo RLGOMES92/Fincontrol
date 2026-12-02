@@ -1114,7 +1114,7 @@ async function salvar(base, valor) {
   const valorOperacao = JSON.stringify(valor);
   if (valorOperacao === undefined) return false;
 
-  const idFila = emailOperacao + '|' + base;
+  const idFila = emailOperacao; // serializa todas as gravações da conta, inclusive lotes atômicos
   const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
   const tarefa = anterior.catch(() => {}).then(async () => {
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -1140,6 +1140,40 @@ async function salvar(base, valor) {
     if (filasGravacaoCofre.get(idFila) === tarefa) filasGravacaoCofre.delete(idFila);
   }
 }
+async function salvarLote(registros) {
+  if (!chaveMestraAtual || !contaAtiva || !Array.isArray(registros) || !registros.length) return false;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const valores = registros.map(r => {
+    if (!r || typeof r.base !== 'string' || !r.base || r.valor === undefined) throw new Error('Registro inválido para gravação em lote.');
+    const json = JSON.stringify(r.valor);
+    if (json === undefined) throw new Error('Registro não serializável.');
+    return { base: r.base, json };
+  });
+  const idFila = emailOperacao;
+  const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
+  const tarefa = anterior.catch(() => {}).then(async () => {
+    const cifrados = [];
+    for (const item of valores) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const dados = new TextEncoder().encode(item.json);
+      const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveOperacao, dados);
+      cifrados.push({ conta: emailOperacao, chave: item.base, iv: bufferParaBase64(iv), dados: bufferParaBase64(cifrado) });
+    }
+    await db.transaction('rw', db.cofre, async () => { await db.cofre.bulkPut(cifrados); });
+    return true;
+  });
+  filasGravacaoCofre.set(idFila, tarefa);
+  try { return await tarefa; }
+  catch (erro) {
+    console.error('Erro ao salvar lote no cofre criptografado:', erro);
+    if (contaAtiva === emailOperacao) avisarErroArmazenamento();
+    return false;
+  } finally {
+    if (filasGravacaoCofre.get(idFila) === tarefa) filasGravacaoCofre.delete(idFila);
+  }
+}
+
 async function carregar(base, valorPadrao) {
   if (!chaveMestraAtual || !contaAtiva) return valorPadrao;
   try {
@@ -1576,8 +1610,14 @@ document.getElementById('form-transacao').addEventListener('submit', (e) => {
     id: Date.now(), tipo: document.getElementById('t-tipo').value, valor: parseFloat(document.getElementById('t-valor').value),
     categoria: document.getElementById('t-categoria').value, data: document.getElementById('t-data').value, desc: document.getElementById('t-desc').value
   };
-  const finalizarLancamento = () => {
-    transacoes.push(novaTransacao); salvarTransacoes();
+  const finalizarLancamento = async () => {
+    const anteriores = transacoes.slice();
+    transacoes.push(novaTransacao);
+    if (!(await salvar('transacoes', transacoes))) {
+      transacoes = anteriores;
+      atualizarTudo();
+      return;
+    }
     document.getElementById('form-transacao').reset();
     document.getElementById('t-data').valueAsDate = new Date();
     atualizarTudo();
@@ -1589,7 +1629,12 @@ document.getElementById('form-transacao').addEventListener('submit', (e) => {
   } else { finalizarLancamento(); }
 });
 
-function deletarTransacao(id){ transacoes = transacoes.filter(t => t.id !== id); salvarTransacoes(); atualizarTudo(); }
+async function deletarTransacao(id){
+  const anteriores = transacoes.slice();
+  transacoes = transacoes.filter(t => t.id !== id);
+  if (!(await salvar('transacoes', transacoes))) transacoes = anteriores;
+  atualizarTudo();
+}
 function salvarTransacoes(){ salvar('transacoes', transacoes); }
 function calcularSaldoAtual() { let g=0,s=0; transacoes.forEach(t => t.tipo==='ganho' ? g+=t.valor : s+=t.valor); return g-s; }
 function calcularRendaMediaMensal() {
