@@ -2478,7 +2478,7 @@ function exibirPreviewExtrato(linhas) {
   corpo.innerHTML = previewExtratoAtual.map((l, i) => `
     <tr class="${l.duplicata ? 'linha-duplicata' : ''}">
       <td><input type="checkbox" class="form-check-input" id="preview-check-${i}" ${l.duplicata ? '' : 'checked'}></td>
-      <td>${l.data.split('-').reverse().join('/')}</td>
+      <td>${finiaEscapar(String(l.data || '').split('-').reverse().join('/'))}</td>
       <td>${finiaEscapar(l.desc)}${l.duplicata ? ' <span class="badge-duplicata">possível duplicata</span>' : ''}</td>
       <td><select class="form-select form-select-sm" id="preview-cat-${i}">${CATEGORIAS_DISPONIVEIS.map(c => `<option ${c === l.categoria ? 'selected' : ''}>${finiaEscapar(c)}</option>`).join('')}</select></td>
       <td style="color:${l.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(l.valor)}</td>
@@ -2793,8 +2793,8 @@ function atualizarTudo() {
   tBody.innerHTML = transacoes.length === 0 ? '<tr><td colspan="7" class="text-center text-secondary">Nenhum ganho ou gasto registrado ainda.</td></tr>' : '';
   transacoes.slice().reverse().forEach(t => {
     tBody.innerHTML += `<tr>
-      <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${t.tipo.toUpperCase()}</span></td>
-      <td class="fw-medium">${finiaEscapar(t.desc)}</td><td>${finiaEscapar(t.categoria)}</td><td><span class="text-secondary" style="font-size:.8rem;">${finiaEscapar(t.conta || '—')}</span></td><td>${t.data.split('-').reverse().join('/')}</td>
+      <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${finiaEscapar(String(t.tipo || ''))}</span></td>
+      <td class="fw-medium">${finiaEscapar(t.desc)}</td><td>${finiaEscapar(t.categoria)}</td><td><span class="text-secondary" style="font-size:.8rem;">${finiaEscapar(t.conta || '—')}</span></td><td>${finiaEscapar(String(t.data || '').split('-').reverse().join('/'))}</td>
       <td class="fw-bold" style="color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(t.valor)}</td>
       <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${t.id})"><i class="bi bi-trash"></i></button></td>
     </tr>`;
