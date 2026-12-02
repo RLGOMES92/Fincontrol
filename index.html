@@ -1237,6 +1237,45 @@ function alternarPrivacidade() {
    AES-256-GCM) mais os metadados não sensíveis da conta (email, nome,
    salt). É seguro guardar esse arquivo em qualquer lugar — Google Drive,
    pendrive, e-mail — porque sem a senha mestra ele é ilegível. */
+
+/* Valida integralmente um backup cifrado antes de qualquer escrita.
+   A chave composta [conta+chave] exige que todos os registros pertençam
+   exatamente à conta declarada no pacote. */
+function validarCampoBase64Backup(valor, bytesMinimos = 1) {
+  if (typeof valor !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(valor)) return false;
+  try { return atob(valor).length >= bytesMinimos; } catch (_) { return false; }
+}
+function validarPacoteBackupCifrado(pacote) {
+  if (!pacote || typeof pacote !== 'object' || Array.isArray(pacote) ||
+      pacote.versao !== 'fincontrol-3.0' ||
+      !pacote.conta || typeof pacote.conta !== 'object' ||
+      typeof pacote.conta.email !== 'string' || !pacote.conta.email.trim() ||
+      typeof pacote.conta.nome !== 'string' || !pacote.conta.nome.trim() ||
+      !validarCampoBase64Backup(pacote.conta.salt, 16) ||
+      !pacote.conta.verificacao || !validarCampoBase64Backup(pacote.conta.verificacao.iv, 12) ||
+      !validarCampoBase64Backup(pacote.conta.verificacao.dados, 1) ||
+      !Array.isArray(pacote.dados)) return false;
+
+  const chaves = new Set();
+  for (const registro of pacote.dados) {
+    if (!registro || typeof registro !== 'object' ||
+        registro.conta !== pacote.conta.email ||
+        typeof registro.chave !== 'string' || !registro.chave.trim() || registro.chave.length > 120 ||
+        !validarCampoBase64Backup(registro.iv, 12) ||
+        !validarCampoBase64Backup(registro.dados, 1) ||
+        chaves.has(registro.chave)) return false;
+    chaves.add(registro.chave);
+  }
+  return true;
+}
+async function restaurarPacoteBackupCifrado(pacote) {
+  if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
+  await db.transaction('rw', db.contas, db.cofre, async () => {
+    await db.contas.put(pacote.conta);
+    await db.cofre.bulkPut(pacote.dados);
+  });
+}
+
 async function exportarBackup() {
   if (!contaAtiva) { alert('Desbloqueie uma conta antes de exportar.'); return; }
   const conta = await db.contas.get(contaAtiva);
@@ -1254,9 +1293,8 @@ function importarBackup(arquivo) {
   leitor.onload = async (e) => {
     try {
       const pacote = JSON.parse(e.target.result);
-      if (pacote.versao === 'fincontrol-3.0' && pacote.conta && pacote.dados) {
-        await db.contas.put(pacote.conta);
-        await db.cofre.bulkPut(pacote.dados);
+      if (pacote && pacote.versao === 'fincontrol-3.0') {
+        await restaurarPacoteBackupCifrado(pacote);
         alert(`Backup criptografado da conta "${pacote.conta.nome}" importado! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
         location.reload();
       } else {
@@ -1420,10 +1458,9 @@ async function restaurarBackupDoDrive(idArquivo) {
     const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(idArquivo)}?alt=media`, {
       headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
     });
+    if (!resposta.ok) throw new Error('falha ao baixar backup do Drive');
     const pacote = await resposta.json();
-    if (pacote.versao !== 'fincontrol-3.0' || !pacote.conta || !pacote.dados) throw new Error('formato inválido');
-    await db.contas.put(pacote.conta);
-    await db.cofre.bulkPut(pacote.dados);
+    await restaurarPacoteBackupCifrado(pacote);
     alert(`Backup da conta "${pacote.conta.nome}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
     location.reload();
   } catch (erro) {
