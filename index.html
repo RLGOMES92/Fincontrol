@@ -1637,7 +1637,7 @@ async function deletarTransacao(id){
   if (!(await salvar('transacoes', transacoes))) transacoes = anteriores;
   atualizarTudo();
 }
-function salvarTransacoes(){ salvar('transacoes', transacoes); }
+async function salvarTransacoes(){ return salvar('transacoes', transacoes); }
 function calcularSaldoAtual() { let g=0,s=0; transacoes.forEach(t => t.tipo==='ganho' ? g+=t.valor : s+=t.valor); return g-s; }
 function calcularRendaMediaMensal() {
   const ganhos = transacoes.filter(t => t.tipo === 'ganho');
@@ -2500,6 +2500,12 @@ function bloquearApp() {
   previewExtratoAtual = [];
   ultimoTextoArquivoImportado = null;
 
+  // Gráficos mantêm séries financeiras em memória mesmo após limpar os arrays.
+  [graficoApex, graficoPotes, graficoProjecao, graficoScoreSaude].forEach(grafico => {
+    if (grafico && typeof grafico.destroy === 'function') grafico.destroy();
+  });
+  graficoApex = null; graficoPotes = null; graficoProjecao = null; graficoScoreSaude = null;
+
   // Relatórios e mensagens não persistidos também podem conter valores financeiros.
   const relatorio = document.getElementById('finia-resultado');
   if (relatorio) relatorio.innerHTML = '<div class="text-secondary small">Desbloqueie uma conta e gere uma nova análise para visualizar o relatório.</div>';
@@ -3074,12 +3080,19 @@ function enviarChat(msg) {
   const caixa = document.getElementById('caixa-chat');
   const bUser = document.createElement('div'); bUser.className = 'balao user'; bUser.innerText = msg; caixa.appendChild(bUser); caixa.scrollTop = caixa.scrollHeight;
 
-  setTimeout(() => {
+  setTimeout(async () => {
     const bIA = document.createElement('div'); bIA.className = 'balao ia';
     const lancamento = parseLancamentoNLP(msg);
     if (lancamento) {
+      const anteriores = transacoes.slice();
       transacoes.push({ id: Date.now(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
-      salvarTransacoes(); atualizarTudo();
+      if (!(await salvarTransacoes())) {
+        transacoes = anteriores;
+        atualizarTudo();
+        bIA.innerText = 'Não consegui salvar esse lançamento no cofre. Nenhum dado foi confirmado; tente novamente.';
+        caixa.appendChild(bIA); caixa.scrollTop = caixa.scrollHeight; return;
+      }
+      atualizarTudo();
       bIA.innerText = `✅ Lançamento registrado automaticamente pela IA:\n\n• Tipo: ${lancamento.tipo === 'ganho' ? 'Ganho' : 'Gasto'}\n• Valor: ${formatarMoeda(lancamento.valor)}\n• Categoria: ${lancamento.categoria}${lancamento.conta ? `\n• Conta: ${lancamento.conta}` : ''}\n• Data: ${lancamento.data.split('-').reverse().join('/')}\n\nJá atualizei sua tabela e seu resumo geral.`;
       caixa.appendChild(bIA); caixa.scrollTop = caixa.scrollHeight; return;
     }
