@@ -1695,11 +1695,24 @@ function compararEstrategiasQuitacao() {
     return;
   }
 
+  const taxaConhecida = d => d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0);
+  const semTaxa = dividasAtivas.filter(d => !taxaConhecida(d));
+  if (semTaxa.length) {
+    container.innerHTML = `
+      <div class="alert alert-warning mb-0">
+        <strong>Comparação incompleta — taxas pendentes</strong>
+        <p class="mb-2">Não é seguro estimar prazo ou juros enquanto todas as dívidas ativas não tiverem uma taxa mensal confirmada. As taxas ausentes não serão tratadas como 0%.</p>
+        <ul class="mb-2">${semTaxa.map(d => '<li>' + String(d.nome || 'Dívida sem nome').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) + '</li>').join('')}</ul>
+        <span class="small">Informe a taxa de cada dívida no lápis ao lado de “Taxa de Juros”. Se a taxa contratual for realmente zero, registre 0.</span>
+      </div>`;
+    return;
+  }
+
   const extraMensal = parseFloat(document.getElementById('comparador-extra-mensal').value) || 0;
   const bolaDeNeve = simularQuitacao(dividasAtivas, extraMensal, 'bola_de_neve');
   const avalanche = simularQuitacao(dividasAtivas, extraMensal, 'avalanche');
 
-  const temJurosInformados = dividasAtivas.some(d => d.taxaJuros > 0);
+  const temJurosInformados = true;
   const maisRapida = bolaDeNeve.meses <= avalanche.meses ? 'bola_de_neve' : 'avalanche';
   const maisBarata = bolaDeNeve.jurosTotalPago <= avalanche.jurosTotalPago ? 'bola_de_neve' : 'avalanche';
 
