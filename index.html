@@ -1144,15 +1144,17 @@ async function salvarLote(registros) {
   if (!chaveMestraAtual || !contaAtiva || !Array.isArray(registros) || !registros.length) return false;
   const emailOperacao = contaAtiva;
   const chaveOperacao = chaveMestraAtual;
-  const valores = registros.map(r => {
-    if (!r || typeof r.base !== 'string' || !r.base || r.valor === undefined) throw new Error('Registro inválido para gravação em lote.');
-    const json = JSON.stringify(r.valor);
-    if (json === undefined) throw new Error('Registro não serializável.');
-    return { base: r.base, json };
-  });
   const idFila = emailOperacao;
   const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
   const tarefa = anterior.catch(() => {}).then(async () => {
+    const valores = registros.map(r => {
+      if (!r || typeof r.base !== 'string' || !r.base || r.valor === undefined) throw new Error('Registro inválido para gravação em lote.');
+      const json = JSON.stringify(r.valor);
+      if (json === undefined) throw new Error('Registro não serializável.');
+      return { base: r.base, json };
+    });
+    const chaves = valores.map(v => v.base);
+    if (new Set(chaves).size !== chaves.length) throw new Error('O lote contém chaves duplicadas.');
     const cifrados = [];
     for (const item of valores) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -2002,8 +2004,17 @@ function renderizarGraficoProjecao() {
    🗂️ MÉTODO DOS POTES (ENVELOPES / ORÇAMENTO BASE ZERO)
    ================================================================== */
 function inicializarPotesForm() { document.getElementById('pote-renda').value = potes.renda || ''; renderizarPotesLista(); }
-function salvarRendaPotes() { potes.renda = parseFloat(document.getElementById('pote-renda').value) || 0; salvarPotes(); atualizarPotesUI(); }
-function salvarPotes() { salvar('potes', potes); }
+async function salvarRendaPotes() {
+  const anterior = { ...potes };
+  potes.renda = parseFloat(document.getElementById('pote-renda').value) || 0;
+  const tentativa = { ...potes };
+  if (!(await salvarPotes()) && JSON.stringify(potes) === JSON.stringify(tentativa)) {
+    potes = anterior;
+    document.getElementById('pote-renda').value = potes.renda || '';
+  }
+  atualizarPotesUI();
+}
+function salvarPotes() { return salvar('potes', potes); }
 
 function renderizarPotesLista() {
   const container = document.getElementById('lista-potes');
@@ -2020,9 +2031,11 @@ function renderizarPotesLista() {
   }).join('');
 }
 
-function atualizarValorPote(chave, valor) {
+async function atualizarValorPote(chave, valor) {
+  const anterior = { ...potes };
   potes[chave] = parseFloat(valor) || 0;
-  salvarPotes();
+  const tentativa = { ...potes };
+  if (!(await salvarPotes()) && JSON.stringify(potes) === JSON.stringify(tentativa)) potes = anterior;
   atualizarPotesUI();
 }
 
@@ -2067,26 +2080,44 @@ function inicializarReservaForm() {
   document.getElementById('reserva-custo-fixo').value = reserva.custoFixoMensal || '';
   document.getElementById('reserva-meta-meses').value = reserva.metaMeses || 6;
 }
-function salvarMetaReserva() {
+async function salvarMetaReserva() {
+  const anterior = { ...reserva };
   reserva.custoFixoMensal = parseFloat(document.getElementById('reserva-custo-fixo').value) || 0;
   reserva.metaMeses = parseInt(document.getElementById('reserva-meta-meses').value) || 6;
-  salvarReserva(); atualizarReservaUI();
+  const tentativa = { ...reserva };
+  if (!(await salvarReserva()) && JSON.stringify(reserva) === JSON.stringify(tentativa)) {
+    reserva = anterior;
+    inicializarReservaForm();
+  }
+  atualizarReservaUI();
 }
-function salvarReserva() { salvar('reserva', reserva); }
+function salvarReserva() { return salvar('reserva', reserva); }
 
-function aportarReserva(valor) { reserva.total = (reserva.total || 0) + valor; salvarReserva(); atualizarReservaUI(); atualizarTudo(); }
-function aportarReservaCustom() {
+async function aportarReserva(valor) {
+  const anterior = { ...reserva };
+  reserva.total = (reserva.total || 0) + valor;
+  const tentativa = { ...reserva };
+  if (!(await salvarReserva())) {
+    if (JSON.stringify(reserva) === JSON.stringify(tentativa)) reserva = anterior;
+    atualizarReservaUI();
+    atualizarTudo();
+    return false;
+  }
+  atualizarReservaUI(); atualizarTudo();
+  return true;
+}
+async function aportarReservaCustom() {
   const valor = parseFloat(document.getElementById('reserva-valor-custom').value);
   if (!valor || valor <= 0) return;
-  aportarReserva(valor);
-  document.getElementById('reserva-valor-custom').value = '';
+  if (await aportarReserva(valor)) document.getElementById('reserva-valor-custom').value = '';
 }
-function aportarReservaModalCustom() {
+async function aportarReservaModalCustom() {
   const valor = parseFloat(document.getElementById('aporte-rapido-custom').value);
   if (!valor || valor <= 0) return;
-  aportarReserva(valor);
-  document.getElementById('aporte-rapido-custom').value = '';
-  fecharModal('modalAporteRapido');
+  if (await aportarReserva(valor)) {
+    document.getElementById('aporte-rapido-custom').value = '';
+    fecharModal('modalAporteRapido');
+  }
 }
 function abrirAporteRapidoModal() { new bootstrap.Modal(document.getElementById('modalAporteRapido')).show(); }
 
@@ -2108,29 +2139,37 @@ function atualizarReservaUI() {
 /* ==================================================================
    📦 FUNDO PREPARADO (SINKING FUNDS)
    ================================================================== */
-document.getElementById('form-fundo').addEventListener('submit', (e) => {
+document.getElementById('form-fundo').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const anteriores = fundos.map(f => ({ ...f }));
   fundos.push({
     id: Date.now(), nome: document.getElementById('f-nome').value,
     valorTotal: parseFloat(document.getElementById('f-valor').value),
     mesVencimento: document.getElementById('f-mes-vencimento').value,
     valorGuardado: 0
   });
-  salvarFundos();
+  if (!(await salvarFundos())) { fundos = anteriores; atualizarTudo(); return; }
   document.getElementById('form-fundo').reset();
   document.getElementById('f-mes-vencimento').value = somarMeses(chaveMesAtual(), 6);
   atualizarTudo();
 });
-function salvarFundos(){ salvar('fundos', fundos); }
-function deletarFundo(id){ fundos = fundos.filter(f => f.id !== id); salvarFundos(); atualizarTudo(); }
-function aportarFundo(id) {
+function salvarFundos(){ return salvar('fundos', fundos); }
+async function deletarFundo(id) {
+  const anteriores = fundos.map(f => ({ ...f }));
+  fundos = fundos.filter(f => f.id !== id);
+  if (!(await salvarFundos())) fundos = anteriores;
+  atualizarTudo();
+}
+async function aportarFundo(id) {
   const fundo = fundos.find(f => f.id === id);
   if (!fundo) return;
+  const anteriores = fundos.map(f => ({ ...f }));
   const restante = fundo.valorTotal - fundo.valorGuardado;
   const valor = parseFloat(prompt(`Quanto deseja guardar agora para "${fundo.nome}"? (restam ${formatarMoeda(restante)})`, ''));
   if (!valor || valor <= 0) return;
   fundo.valorGuardado = Math.min(fundo.valorTotal, fundo.valorGuardado + valor);
-  salvarFundos(); atualizarTudo();
+  if (!(await salvarFundos())) fundos = anteriores;
+  atualizarTudo();
 }
 
 function atualizarFundosUI() {
@@ -2224,18 +2263,23 @@ function renderizarStatusPotesCheckin() {
   }
 }
 
-function concluirCheckin() {
+async function concluirCheckin() {
   const entrada = parseFloat(document.getElementById('ck-entrada').value);
   const saida = parseFloat(document.getElementById('ck-saida').value);
   const hojeISO = new Date().toISOString().split('T')[0];
-
-  if (entrada > 0) transacoes.push({ id: Date.now(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
-  if (saida > 0) transacoes.push({ id: Date.now() + 1, tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
-  if (entrada > 0 || saida > 0) salvarTransacoes();
-
+  const transacoesAnteriores = transacoes.slice();
+  const novasTransacoes = transacoes.slice();
+  if (entrada > 0) novasTransacoes.push({ id: Date.now(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
+  if (saida > 0) novasTransacoes.push({ id: Date.now() + 1, tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
+  const lote = [{ base: 'checkin_ultimo', valor: hojeISO }];
+  if (entrada > 0 || saida > 0) lote.push({ base: 'transacoes', valor: novasTransacoes });
+  if (!(await salvarLote(lote))) {
+    transacoes = transacoesAnteriores;
+    atualizarTudo();
+    return;
+  }
+  transacoes = novasTransacoes;
   checkinUltimo = hojeISO;
-  salvar('checkin_ultimo', checkinUltimo);
-
   fecharModal('modalCheckin');
   atualizarTudo();
   atualizarBadgeCheckin();
@@ -3128,10 +3172,16 @@ function renderizarGrafico() {
 /* ==================================================================
    VALOR DO TEMPO / IMPULSO DE COMPRA
    ================================================================== */
-document.getElementById('form-valor-hora').addEventListener('submit', (e) => {
+document.getElementById('form-valor-hora').addEventListener('submit', async (e) => {
   e.preventDefault();
-  valorHora = parseFloat(document.getElementById('h-salario').value) / parseFloat(document.getElementById('h-horas').value);
-  salvar('valor_hora', valorHora);
+  const anterior = valorHora;
+  const tentativa = parseFloat(document.getElementById('h-salario').value) / parseFloat(document.getElementById('h-horas').value);
+  if (!Number.isFinite(tentativa) || tentativa <= 0) { alert('Informe salário e horas válidos para calcular o valor da sua hora.'); return; }
+  valorHora = tentativa;
+  if (!(await salvar('valor_hora', valorHora))) {
+    if (valorHora === tentativa) valorHora = anterior;
+    return;
+  }
   document.getElementById('resultado-valor-hora').innerHTML = `<span style="color:var(--green);" class="fw-bold">A sua hora de trabalho vale: ${formatarMoeda(valorHora)}</span>`;
 });
 function calcularCustoEmHoras() {
@@ -3143,10 +3193,18 @@ function calcularCustoEmHoras() {
 /* ==================================================================
    COFRE
    ================================================================== */
-document.getElementById('form-gasto-evitado').addEventListener('submit', (e) => {
+document.getElementById('form-gasto-evitado').addEventListener('submit', async (e) => {
   e.preventDefault();
-  cofreTotal += parseFloat(document.getElementById('c-valor').value);
-  salvar('cofre_total', cofreTotal);
+  const anterior = cofreTotal;
+  const valor = parseFloat(document.getElementById('c-valor').value);
+  if (!Number.isFinite(valor) || valor <= 0) return;
+  cofreTotal += valor;
+  const tentativa = cofreTotal;
+  if (!(await salvar('cofre_total', cofreTotal))) {
+    if (cofreTotal === tentativa) cofreTotal = anterior;
+    atualizarTudo();
+    return;
+  }
   document.getElementById('form-gasto-evitado').reset();
   atualizarTudo();
 });
