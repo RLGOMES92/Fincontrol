@@ -2296,11 +2296,19 @@ function inicializarFormularioCriarConta() {
     if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
     if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
 
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    chaveMestraAtual = await derivarChave(senha, salt);
-    contaAtiva = email;
-    const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
-    await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
+    try {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      chaveMestraAtual = await derivarChave(senha, salt);
+      contaAtiva = email;
+      const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
+      await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
+    } catch (erro) {
+      console.error('Não foi possível criar a conta no armazenamento local:', erro);
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      mostrarErroBloqueio('Não foi possível criar a conta neste navegador. Nenhum dado financeiro foi migrado. Verifique o espaço disponível e tente novamente.');
+      return;
+    }
 
     if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
       chaveMestraAtual = null;
@@ -2309,7 +2317,7 @@ function inicializarFormularioCriarConta() {
       return;
     }
 
-    finalizarDesbloqueio(nome);
+    await finalizarDesbloqueio(nome);
   });
 }
 
