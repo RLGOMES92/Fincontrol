@@ -873,6 +873,28 @@ h1,h2,h3,h4,h5,h6, .logo-text{ font-family:'Orbitron', sans-serif; letter-spacin
           <span class="status-pill"><span class="dot"></span> ONLINE</span>
         </div>
         <div class="card-body">
+
+          <section class="ia-preditiva-card mb-4" id="fincontrol-analista">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+              <div><span class="badge-ia">FINCONTROL IA · ANALISTA PESSOAL</span><h4 class="mt-2 mb-1">Seu dinheiro, sem julgamento. Só números.</h4><p class="text-secondary mb-0">Análise baseada nos lançamentos e dívidas desta conta, sem enviar seus dados financeiros para outro serviço.</p></div>
+              <span class="status-pill"><span class="dot"></span> ANÁLISE LOCAL</span>
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-4"><label class="form-label" for="finia-gatilho">Meu maior gatilho de gasto (opcional)</label><input class="form-control" id="finia-gatilho" maxlength="120" placeholder="Ex.: delivery quando estou cansado"></div>
+              <div class="col-md-4"><label class="form-label" for="finia-extra">Extra mensal para quitar dívidas (R$)</label><input class="form-control" id="finia-extra" type="number" min="0" step="0.01" placeholder="0,00"></div>
+              <div class="col-md-4"><label class="form-label" for="finia-hora">Valor da sua hora (R$) · opcional</label><input class="form-control" id="finia-hora" type="number" min="0" step="0.01" placeholder="Usar valor já cadastrado"></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <button class="btn btn-primary" onclick="executarAnaliseFinIA('completo')"><i class="bi bi-stars"></i> Análise completa</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('raio_x')">1. Raio-X</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('vazamentos')">2. Vazamentos</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('dividas')">3. Dívidas</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('orcamento')">4. Orçamento</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('investimentos')">5. Investimentos</button>
+            </div>
+            <div id="finia-resultado" aria-live="polite"><div class="text-secondary small">Selecione uma análise para gerar seu relatório. Quanto mais lançamentos e taxas cadastrados, mais precisa será a leitura.</div></div>
+            <div class="small text-secondary mt-3"><i class="bi bi-shield-lock"></i> Privacidade: cálculo feito no navegador com os dados já cadastrados. Estimativas não substituem taxas e saldos atualizados dos credores.</div>
+          </section>
           <div class="chat-box" id="caixa-chat">
             <div class="balao ia">🤖 FinControl 2.0 no ar.
 
@@ -2530,6 +2552,146 @@ function renderizarCompromissosFixos() {
   const renda = calcularRendaMediaMensal(); const percentual = renda > 0 ? (totalMensal / renda) * 100 : null;
   totalBox.style.display = 'flex';
   totalBox.innerHTML = `<div><div style="font-size:.7rem; color:var(--text-secondary); text-transform:uppercase;">Total já comprometido por mês</div><div style="font-family:'JetBrains Mono', monospace; font-weight:700; font-size:1.05rem; color:var(--pink);">${formatarMoeda(totalMensal)}</div></div>${percentual !== null ? `<div style="text-align:right; font-size:.78rem; color:var(--text-secondary);">≈ ${percentual.toFixed(0)}% da sua renda média mensal</div>` : ''}`;
+}
+
+
+/* ==================================================================
+   FINCONTROL IA — RELATÓRIO FINANCEIRO PESSOAL (análise local)
+   ================================================================== */
+function finiaEscapar(valor) {
+  return String(valor == null ? '' : valor).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function finiaMoeda(valor) { return formatarMoeda(Number.isFinite(valor) ? valor : 0); }
+function finiaPeriodo() {
+  const agora = new Date();
+  const inicio = new Date(agora); inicio.setDate(agora.getDate() - 89); inicio.setHours(0,0,0,0);
+  return transacoes.filter(function(t) {
+    if (!t.data || !/^\d{4}-\d{2}-\d{2}$/.test(t.data)) return false;
+    const d = new Date(t.data + 'T00:00:00');
+    return d >= inicio && d <= agora;
+  });
+}
+function finiaCategorias(lancamentos) {
+  const grupos = [
+    {nome:'Moradia e contas', termos:['moradia','aluguel','condominio','condomínio','agua','água','luz','energia','gas','gás','internet','telefone','casa','conta']},
+    {nome:'Alimentação', termos:['aliment','mercado','supermercado','restaurante','delivery','ifood','lanche','comida','padaria']},
+    {nome:'Transporte', termos:['transporte','uber','99','combust','gasolina','posto','onibus','ônibus','metro','metrô','estacionamento','carro']},
+    {nome:'Saúde e educação', termos:['saude','saúde','farmacia','farmácia','medic','escola','educa','curso','faculdade','dentista']},
+    {nome:'Lazer e diversos', termos:[]}
+  ];
+  const totais = grupos.map(function(g){return {nome:g.nome,valor:0};});
+  lancamentos.filter(function(t){return t.tipo==='gasto';}).forEach(function(t){
+    const texto=(String(t.categoria||'')+' '+String(t.desc||'')).toLowerCase();
+    let indice=grupos.findIndex(function(g,i){return i<4 && g.termos.some(function(k){return texto.includes(k);});});
+    if(indice<0) indice=4;
+    totais[indice].valor+=Number(t.valor)||0;
+  });
+  return totais;
+}
+function finiaMesesComRenda(lancamentos) {
+  const meses={};
+  lancamentos.filter(function(t){return t.tipo==='ganho';}).forEach(function(t){
+    const mes=(t.data||'').slice(0,7); if(mes) meses[mes]=(meses[mes]||0)+(Number(t.valor)||0);
+  });
+  const chaves=Object.keys(meses);
+  return {media:chaves.length?Object.values(meses).reduce(function(a,b){return a+b;},0)/chaves.length:0,meses:chaves.length,total:Object.values(meses).reduce(function(a,b){return a+b;},0)};
+}
+function finiaPainelBase() {
+  const periodo=finiaPeriodo(), ganhos=periodo.filter(function(t){return t.tipo==='ganho';}).reduce(function(s,t){return s+(Number(t.valor)||0);},0);
+  const gastos=periodo.filter(function(t){return t.tipo==='gasto';}).reduce(function(s,t){return s+(Number(t.valor)||0);},0);
+  const renda=finiaMesesComRenda(transacoes).media || (potes.renda||0);
+  const categorias=finiaCategorias(periodo);
+  const mesesObservados=Math.max(1,Math.min(3,new Set(periodo.map(function(t){return (t.data||'').slice(0,7);})).size));
+  return {periodo:periodo,ganhos:ganhos,gastos:gastos,renda:renda,categorias:categorias,meses:mesesObservados,gastoMensal:gastos/mesesObservados,saldo:ganhos-gastos};
+}
+function finiaCard(titulo,corpo) {
+  return '<div class="card mb-3"><div class="card-header">'+titulo+'</div><div class="card-body">'+corpo+'</div></div>';
+}
+function finiaRaioX(b) {
+  const total=b.categorias.reduce(function(s,c){return s+c.valor;},0);
+  let linhas='<div class="table-responsive"><table class="table"><thead><tr><th>Categoria</th><th>Valor</th><th>% dos gastos</th></tr></thead><tbody>';
+  b.categorias.forEach(function(c){linhas+='<tr><td>'+c.nome+'</td><td>'+finiaMoeda(c.valor)+'</td><td>'+(total?(c.valor/total*100).toFixed(1):'0,0')+'%</td></tr>';});
+  linhas+='</tbody></table></div><p class="small text-secondary mt-2">Janela analisada: últimos 90 dias; '+b.periodo.length+' lançamentos encontrados. Percentuais calculados sobre os gastos identificados.</p>';
+  const ordenadas=b.categorias.slice().sort(function(a,c){return c.valor-a.valor;});
+  const verdades=[];
+  if(total>0) verdades.push('A maior categoria é '+ordenadas[0].nome+': '+finiaMoeda(ordenadas[0].valor)+' ('+(ordenadas[0].valor/total*100).toFixed(1)+'% dos gastos).');
+  if(b.renda>0) verdades.push('Os gastos observados equivalem a '+(b.gastoMensal/b.renda*100).toFixed(1)+'% da renda mensal média estimada.');
+  if(b.saldo<0) verdades.push('No período, as saídas superaram as entradas em '+finiaMoeda(Math.abs(b.saldo))+'.');
+  else verdades.push('O saldo líquido dos lançamentos da janela foi '+finiaMoeda(b.saldo)+'. Isso não significa necessariamente dinheiro disponível hoje.');
+  if(verdades.length<3) verdades.push('Há poucos dados para conclusões mais fortes; registre todas as entradas e saídas para reduzir pontos cegos.');
+  let horas='';
+  const hora=Number(document.getElementById('finia-hora').value)||valorHora||0;
+  if(hora>0) horas='<p class="mt-2"><strong>Custo em trabalho:</strong> '+ordenadas.slice(0,2).map(function(c){return c.nome+': '+(c.valor/hora).toFixed(1)+' horas';}).join(' · ')+'.</p>';
+  return finiaCard('Para onde o dinheiro vai — exatamente 5 categorias',linhas)+finiaCard('3 verdades observáveis nos números','<ol>'+verdades.slice(0,3).map(function(v){return '<li class="mb-2">'+finiaEscapar(v)+'</li>';}).join('')+'</ol>'+horas);
+}
+function finiaVazamentos(b) {
+  const lista=b.periodo.filter(function(t){return t.tipo==='gasto';});
+  const padroes=['assinatura','streaming','netflix','spotify','youtube premium','prime','disney','tarifa','anuidade','manutenção de conta','delivery','ifood','rappi','uber eats','parcel'];
+  const achados=lista.filter(function(t){const s=(String(t.desc||'')+' '+String(t.categoria||'')).toLowerCase();return padroes.some(function(p){return s.includes(p);});});
+  const soma=function(arr){return arr.reduce(function(s,t){return s+(Number(t.valor)||0);},0);};
+  const assin=achados.filter(function(t){return /assinatura|streaming|netflix|spotify|youtube premium|prime|disney/i.test((t.desc||'')+' '+(t.categoria||''));});
+  const tarifas=achados.filter(function(t){return /tarifa|anuidade|manutenção de conta/i.test((t.desc||'')+' '+(t.categoria||''));});
+  const delivery=achados.filter(function(t){return /delivery|ifood|rappi|uber eats/i.test((t.desc||'')+' '+(t.categoria||''));});
+  const recorrentes={}; lista.forEach(function(t){const k=String(t.desc||'').toLowerCase().trim();if(k)recorrentes[k]=(recorrentes[k]||0)+1;});
+  const repetidos=Object.keys(recorrentes).filter(function(k){return recorrentes[k]>=2;});
+  const linhas=[];
+  if(assin.length) linhas.push('Revisar assinaturas/streaming: '+finiaMoeda(soma(assin))+' no período identificado; cancelar somente as não utilizadas.');
+  if(tarifas.length) linhas.push('Questionar tarifas e anuidades: '+finiaMoeda(soma(tarifas))+' no período; pedir pacote gratuito ou isenção.');
+  if(delivery.length) linhas.push('Delivery: '+finiaMoeda(soma(delivery))+' no período; definir limite semanal e reduzir frequência.');
+  if(repetidos.length) linhas.push('Descrições repetidas encontradas: '+finiaEscapar(repetidos.slice(0,6).join(', '))+'. Verificar recorrência e parcelas.');
+  if(!linhas.length) linhas.push('Não foram encontrados lançamentos com descrições claras de assinaturas, tarifas ou delivery. Isso não prova que não existam: descrições bancárias genéricas podem ocultá-los.');
+  const economia=(soma(assin)*0.75+soma(tarifas)+soma(delivery)*0.30)/b.meses;
+  return finiaCard('Auditoria de possíveis vazamentos', '<ul>'+linhas.map(function(x){return '<li class="mb-2">'+x+'</li>';}).join('')+'</ul><p class="mb-1"><strong>Economia mensal potencial estimada: '+finiaMoeda(economia)+'</strong></p><p class="small text-secondary mb-0">Estimativa indicativa: 75% das assinaturas identificadas, 100% das tarifas passíveis de isenção e redução de 30% do delivery. Confirme cada contrato antes de cancelar.</p>')+
+    finiaCard('Ordem de prioridade','<ol><li>Eliminar tarifa/anuidade negociável.</li><li>Cancelar assinatura sem uso após conferir a cobrança.</li><li>Reduzir delivery com teto semanal definido.</li><li>Conferir compras parceladas e renegociar juros/parcelas diretamente com o credor.</li></ol>');
+}
+function finiaDividas() {
+  const ativas=dividas.filter(function(d){return d.parcelasPagas<d.parcelas;});
+  if(!ativas.length) return finiaCard('Dívidas','Nenhuma dívida ativa cadastrada. Cadastre saldo, parcela e taxa mensal para comparar cenários.');
+  const extra=Math.max(0,Number(document.getElementById('finia-extra').value)||0);
+  const neve=simularQuitacao(ativas,extra,'bola_de_neve');
+  const avalanche=simularQuitacao(ativas,extra,'avalanche');
+  const baseNeve=simularQuitacao(ativas,0,'bola_de_neve');
+  const baseAvalanche=simularQuitacao(ativas,0,'avalanche');
+  const juros=ativas.some(function(d){return Number(d.taxaJuros)>0;});
+  const saldo=ativas.reduce(function(s,d){return s+(Number(d.valorParcela)||0)*(Math.max(0,d.parcelas-d.parcelasPagas));},0);
+  const ordem=ativas.slice().sort(function(a,b){return (Number(b.taxaJuros)||0)-(Number(a.taxaJuros)||0);});
+  const linhas=ordem.map(function(d){return '<tr><td>'+finiaEscapar(d.nome)+'</td><td>'+finiaMoeda(d.valorParcela*Math.max(0,d.parcelas-d.parcelasPagas))+'</td><td>'+(Number(d.taxaJuros)||0).toFixed(2)+'% a.m.</td></tr>';}).join('');
+  const troca='Compare o CET anual de uma proposta nova com o custo efetivo atual, incluindo IOF, tarifas, seguros e prazo. Trocar só faz sentido se o CET total for menor e a parcela couber no orçamento; não alongue o prazo sem comparar o total pago.';
+  return finiaCard('Bola de Neve x Avalanche','<div class="table-responsive"><table class="table"><thead><tr><th>Estratégia</th><th>Sem extra</th><th>Com '+finiaMoeda(extra)+'/mês extra</th></tr></thead><tbody><tr><td>Bola de Neve</td><td>'+baseNeve.meses+' meses</td><td>'+neve.meses+' meses</td></tr><tr><td>Avalanche</td><td>'+baseAvalanche.meses+' meses</td><td>'+avalanche.meses+' meses</td></tr></tbody></table></div><p class="mt-2">Saldo estimado cadastrado: <strong>'+finiaMoeda(saldo)+'</strong>.</p><p class="small text-secondary">Modelo aproximado baseado nas parcelas restantes e nas taxas mensais informadas. O cálculo não substitui o saldo devedor atualizado do banco. Dívidas com juros rotativos (cartão/cheque especial) devem ser verificadas primeiro.</p>')+
+    finiaCard('Taxas e prioridade','<div class="table-responsive"><table class="table"><thead><tr><th>Dívida</th><th>Saldo aproximado</th><th>Juros</th></tr></thead><tbody>'+linhas+'</tbody></table></div><p class="mt-2">'+(juros?'Avalanche tende a reduzir o custo dos juros quando as taxas estão corretas.':'Sem taxas cadastradas, não é possível afirmar qual método custa menos.')+'</p><p>'+troca+'</p>');
+}
+function finiaOrcamento(b) {
+  const renda=b.renda;
+  if(renda<=0) return finiaCard('Orçamento','Não há renda média identificável. Registre entradas de pelo menos um mês para calcular valores em reais.');
+  const essencial=renda*.50, desejos=renda*.30, futuro=renda*.20;
+  const lazer=Math.max(0,Math.min(desejos,b.gastoMensal*.10||desejos*.25));
+  const gatilho=String(document.getElementById('finia-gatilho').value||'não informado');
+  return finiaCard('Orçamento-base 50/30/20','<div class="row g-3"><div class="col-md-4"><div class="resumo-card"><h6>Essenciais · 50%</h6><h3>'+finiaMoeda(essencial)+'</h3></div></div><div class="col-md-4"><div class="resumo-card"><h6>Desejos · 30%</h6><h3>'+finiaMoeda(desejos)+'</h3></div></div><div class="col-md-4"><div class="resumo-card"><h6>Futuro/dívidas · 20%</h6><h3>'+finiaMoeda(futuro)+'</h3></div></div></div><p class="mt-3">Lazer sem culpa: teto inicial de <strong>'+finiaMoeda(lazer)+'/mês</strong>, dentro da verba de desejos. Gatilho informado: <strong>'+finiaEscapar(gatilho)+'</strong>.</p><p class="small text-secondary">Modelo inicial, não uma regra rígida. Se essenciais e parcelas já superam 50%, ajuste temporariamente os percentuais e priorize moradia, alimentação, serviços básicos e dívidas caras.</p>')+
+    finiaCard('3 regras simples','<ol><li>Ao receber, separe primeiro contas essenciais e parcelas mínimas.</li><li>Use o teto de lazer semanal: '+finiaMoeda(lazer/4.33)+' por semana; compras fora do plano esperam 24 horas.</li><li>Faça uma revisão de 10 minutos por semana: saldo, gastos da semana e próxima conta a vencer.</li></ol>');
+}
+function finiaInvestimentos(b) {
+  const essenciais=b.renda*.5, desejos=b.renda*.3, futuro=b.renda*.2;
+  const dividasAtivas=dividas.filter(function(d){return d.parcelasPagas<d.parcelas;});
+  const parcelas=dividasAtivas.reduce(function(s,d){return s+(Number(d.valorParcela)||0);},0);
+  const capacidade=Math.max(0,Math.min(futuro,b.renda-(b.gastoMensal+parcelas)));
+  const passos=['Mês 1: registrar todas as movimentações e calcular custo de vida real.','Mês 2: organizar vencimentos e eliminar tarifas evitáveis.','Mês 3: montar reserva inicial de um mês de despesas essenciais.','Mês 4: priorizar quitação de cartão rotativo e cheque especial.','Mês 5: automatizar transferência mensal para a reserva.','Mês 6: buscar reserva equivalente a 2 meses de essenciais.','Mês 7: estudar liquidez, risco, CDI e Tesouro Selic.','Mês 8: comparar instituições, taxas e custos antes de investir.','Mês 9: definir objetivos e prazos para cada valor investido.','Mês 10: estudar diversificação sem concentrar tudo em um ativo.','Mês 11: revisar aportes, reserva e dívidas com dados atualizados.','Mês 12: formalizar uma rotina mensal de aportes e revisão.'];
+  return finiaCard('Capacidade mensal estimada','<p>Referência 50/30/20 para renda de '+finiaMoeda(b.renda)+': futuro/dívidas '+finiaMoeda(futuro)+'. Gastos mensais observados '+finiaMoeda(b.gastoMensal)+' e parcelas cadastradas '+finiaMoeda(parcelas)+'.</p><h3 class="text-success">'+finiaMoeda(capacidade)+'/mês</h3><p class="small text-secondary">Teto indicativo, limitado ao valor de 20% da renda e ao saldo após gastos/parcelas observados. Se houver dívida rotativa, priorize quitá-la antes de investimentos de risco. Construa reserva líquida antes de buscar rentabilidade.</p>')+
+    finiaCard('Plano progressivo de 12 meses','<ol>'+passos.map(function(p){return '<li class="mb-1">'+p+'</li>';}).join('')+'</ol><p><strong>Único passo desta semana:</strong> registrar/confirmar todos os gastos e conferir o saldo e a taxa do cartão e do cheque especial. Isso define a ordem correta dos próximos passos.</p>');
+}
+function executarAnaliseFinIA(etapa) {
+  const alvo=document.getElementById('finia-resultado');
+  if(!alvo) return;
+  const b=finiaPainelBase();
+  let html='';
+  if(etapa==='raio_x'||etapa==='completo') html+=finiaRaioX(b);
+  if(etapa==='vazamentos'||etapa==='completo') html+=finiaVazamentos(b);
+  if(etapa==='dividas'||etapa==='completo') html+=finiaDividas();
+  if(etapa==='orcamento'||etapa==='completo') html+=finiaOrcamento(b);
+  if(etapa==='investimentos'||etapa==='completo') html+=finiaInvestimentos(b);
+  alvo.innerHTML=html;
+  alvo.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 
 function enviarChat(msg) {
