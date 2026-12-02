@@ -2382,6 +2382,7 @@ async function finalizarDesbloqueio(nome) {
 }
 
 function bloquearApp() {
+  // Limpa primeiro as referências sensíveis em memória antes de exibir a tela de bloqueio.
   chaveMestraAtual = null;
   contaAtiva = null;
   transacoes = []; dividas = []; fundos = [];
@@ -2389,6 +2390,15 @@ function bloquearApp() {
   reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
   cofreTotal = 0; valorHora = 0; checkinUltimo = null;
   chavesImportadas = [];
+  previewExtratoAtual = [];
+  ultimoTextoArquivoImportado = null;
+
+  // Relatórios e mensagens não persistidos também podem conter valores financeiros.
+  const relatorio = document.getElementById('finia-resultado');
+  if (relatorio) relatorio.innerHTML = '<div class="text-secondary small">Desbloqueie uma conta e gere uma nova análise para visualizar o relatório.</div>';
+  const chat = document.getElementById('caixa-chat');
+  if (chat) chat.innerHTML = '<div class="balao ia">🤖 FinControl 2.0 no ar. Desbloqueie uma conta para continuar.</div>';
+
   iniciarAppSeguro();
 }
 
