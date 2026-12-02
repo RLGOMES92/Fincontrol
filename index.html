@@ -1127,21 +1127,58 @@ function avisarErroArmazenamento() {
 
 /* Recarrega todo o estado em memória a partir da conta desbloqueada —
    chamado sempre após desbloquear, criar conta ou trocar de conta. */
-async function carregarTudoDoBanco() {
-  transacoes    = await carregar('transacoes', []);
-  dividas       = await carregar('dividas', []);
-  cofreTotal    = await carregar('cofre_total', 0);
-  valorHora     = await carregar('valor_hora', 0);
-  potes         = await carregar('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 });
-  reserva       = await carregar('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 });
-  fundos        = await carregar('fundos', []);
-  checkinUltimo = await carregar('checkin_ultimo', null);
-  chavesImportadas = await carregar('chaves_importadas', []);
+async function carregarEstrito(base, valorPadrao) {
+  if (!chaveMestraAtual || !contaAtiva) throw new Error('A conta foi bloqueada durante a leitura.');
+  const registro = await db.cofre.get([contaAtiva, base]);
+  if (!registro) return valorPadrao;
+  // Não transforma falha de autenticação/descriptografia em dados vazios.
+  return await descriptografarValor(registro);
+}
 
-  inicializarPotesForm();
-  inicializarReservaForm();
-  atualizarTudo();
-  atualizarBadgeCheckin();
+async function carregarTudoDoBanco() {
+  try {
+    // Carrega tudo em variáveis temporárias; só publica o estado na interface
+    // quando todos os registros existentes puderem ser autenticados.
+    const dados = {
+      transacoes: await carregarEstrito('transacoes', []),
+      dividas: await carregarEstrito('dividas', []),
+      cofreTotal: await carregarEstrito('cofre_total', 0),
+      valorHora: await carregarEstrito('valor_hora', 0),
+      potes: await carregarEstrito('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 }),
+      reserva: await carregarEstrito('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 }),
+      fundos: await carregarEstrito('fundos', []),
+      checkinUltimo: await carregarEstrito('checkin_ultimo', null),
+      chavesImportadas: await carregarEstrito('chaves_importadas', [])
+    };
+
+    transacoes = dados.transacoes;
+    dividas = dados.dividas;
+    cofreTotal = dados.cofreTotal;
+    valorHora = dados.valorHora;
+    potes = dados.potes;
+    reserva = dados.reserva;
+    fundos = dados.fundos;
+    checkinUltimo = dados.checkinUltimo;
+    chavesImportadas = dados.chavesImportadas;
+
+    inicializarPotesForm();
+    inicializarReservaForm();
+    atualizarTudo();
+    atualizarBadgeCheckin();
+    return true;
+  } catch (erro) {
+    console.error('Falha ao validar os dados da conta; nenhum estado parcial foi exibido:', erro);
+    chaveMestraAtual = null;
+    contaAtiva = null;
+    transacoes = []; dividas = []; fundos = [];
+    potes = { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 };
+    reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
+    cofreTotal = 0; valorHora = 0; checkinUltimo = null; chavesImportadas = [];
+    document.getElementById('tela-bloqueio').style.display = 'flex';
+    mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
+    await mostrarSelecaoContas();
+    return false;
+  }
 }
 
 function formatarMoeda(valor, comCentavos = false) {
@@ -2280,10 +2317,11 @@ function inicializarFormularioDesbloquear() {
 }
 
 async function finalizarDesbloqueio(nome) {
-  localStorage.setItem('f_ultima_conta', contaAtiva); // apenas o e-mail, não é sensível — só lembra qual tela mostrar por padrão
   document.getElementById('conta-ativa-nome').innerText = nome;
+  const carregou = await carregarTudoDoBanco();
+  if (!carregou) return;
+  localStorage.setItem('f_ultima_conta', contaAtiva); // apenas o e-mail — lembra a tela padrão
   document.getElementById('tela-bloqueio').style.display = 'none';
-  await carregarTudoDoBanco();
 }
 
 function bloquearApp() {
