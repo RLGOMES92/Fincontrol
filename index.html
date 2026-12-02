@@ -1573,7 +1573,7 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
   const rendaMensal = calcularRendaMediaMensal();
   const percentualComprometido = rendaMensal > 0 ? (valorParcela / rendaMensal) * 100 : 0;
   if (percentualComprometido >= 20 || parcelas >= 6) {
-    const textoAlerta = `A dívida "<strong>${nome}</strong>" vai gerar parcelas de <strong>${formatarMoeda(valorParcela)}</strong> por <strong>${parcelas} meses</strong>${rendaMensal > 0 ? `, comprometendo cerca de <strong>${percentualComprometido.toFixed(0)}%</strong> da sua renda mensal média` : ''}. Isso vai afetar seu orçamento por um bom tempo. Deseja continuar mesmo assim?`;
+    const textoAlerta = `A dívida "<strong>${finiaEscapar(nome)}</strong>" vai gerar parcelas de <strong>${formatarMoeda(valorParcela)}</strong> por <strong>${parcelas} meses</strong>${rendaMensal > 0 ? `, comprometendo cerca de <strong>${percentualComprometido.toFixed(0)}%</strong> da sua renda mensal média` : ''}. Isso vai afetar seu orçamento por um bom tempo. Deseja continuar mesmo assim?`;
     confirmarComRobo(textoAlerta, finalizarDivida);
   } else { finalizarDivida(); }
 });
@@ -1607,7 +1607,7 @@ function renderizarDividas() {
 
     return `<div class="divida-card ${quitada ? 'quitada' : ''}">
       <div class="divida-topo">
-        <div><div class="divida-nome">${d.nome}</div><span class="divida-badge-cat">${d.categoria || 'Outros'}</span></div>
+        <div><div class="divida-nome">${finiaEscapar(d.nome)}</div><span class="divida-badge-cat">${finiaEscapar(d.categoria || 'Outros')}</span></div>
         ${quitada ? '<span style="color:var(--green);" class="fw-bold"><i class="bi bi-check-all"></i> Quitada</span>' : ''}
       </div>
       <div class="progresso-wrap"><div class="progresso-fill" style="width:${percProgresso}%; background:${quitada ? 'var(--grad-green)' : 'var(--grad-cyan)'};"></div></div>
