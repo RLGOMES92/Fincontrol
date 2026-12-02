@@ -1824,7 +1824,7 @@ function renderizarDividas() {
   }).join('');
 }
 
-function editarTaxaJuros(id) {
+async function editarTaxaJuros(id) {
   const divida = dividas.find(d => d.id === id);
   if (!divida) return;
   const taxaAtualConhecida = divida.taxaJurosInformada === true || (divida.taxaJurosInformada !== false && Number(divida.taxaJuros) > 0);
