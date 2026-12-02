@@ -2127,12 +2127,16 @@ async function migrarDadosAntigosParaContaAtual() {
     }
   } catch (erro) {
     console.error('Migração interrompida; os dados antigos foram preservados:', erro);
-    alert('Não foi possível concluir a migração dos dados antigos. A cópia original foi preservada neste navegador. Verifique o espaço disponível e tente novamente antes de limpar os dados do navegador.');
+    if (contaAtiva) localStorage.setItem('f_migracao_pendente_email', contaAtiva);
+    alert('Não foi possível concluir a migração dos dados antigos. A cópia original foi preservada neste navegador. Desbloqueie novamente esta mesma conta após corrigir o problema para tentar outra vez.');
     return false;
   }
 
   // Só remove as fontes depois que todas as gravações foram confirmadas.
   chavesMigradas.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
+  if (localStorage.getItem('f_migracao_pendente_email') === contaAtiva) {
+    localStorage.removeItem('f_migracao_pendente_email');
+  }
   return true;
 }
 /* Decide qual tela mostrar ao carregar o app: seleção de conta(s)
@@ -2201,7 +2205,12 @@ function inicializarFormularioCriarConta() {
     const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
     await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
 
-    if (existemDadosAntigosNoLocalStorage()) await migrarDadosAntigosParaContaAtual();
+    if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      await iniciarAppSeguro();
+      return;
+    }
 
     finalizarDesbloqueio(nome);
   });
@@ -2228,6 +2237,13 @@ function inicializarFormularioDesbloquear() {
       return;
     }
     contaAtiva = email;
+    if (localStorage.getItem('f_migracao_pendente_email') === email &&
+        !(await migrarDadosAntigosParaContaAtual())) {
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      await iniciarAppSeguro();
+      return;
+    }
     finalizarDesbloqueio(conta.nome);
   });
 }
