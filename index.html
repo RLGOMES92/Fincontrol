@@ -1744,9 +1744,14 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
   const taxaJurosInformada = taxaJurosCampo !== '';
   const taxaJuros = taxaJurosInformada ? Number(taxaJurosCampo) : null;
 
-  const finalizarDivida = () => {
+  const finalizarDivida = async () => {
+    const anteriores = dividas.map(d => ({ ...d }));
     dividas.push({ id: Date.now(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros, taxaJurosInformada });
-    salvar('dividas', dividas);
+    if (!(await salvar('dividas', dividas))) {
+      dividas = anteriores;
+      atualizarTudo();
+      return;
+    }
     document.getElementById('form-divida').reset();
     document.getElementById('d-mes-inicio').value = chaveMesAtual();
     atualizarTudo();
@@ -1777,7 +1782,12 @@ async function pagarParcela(id) {
   }
   atualizarTudo();
 }
-function deletarDivida(id){ dividas = dividas.filter(d => d.id !== id); salvar('dividas', dividas); atualizarTudo(); }
+async function deletarDivida(id){
+  const anteriores = dividas.map(d => ({ ...d }));
+  dividas = dividas.filter(d => d.id !== id);
+  if (!(await salvar('dividas', dividas))) dividas = anteriores;
+  atualizarTudo();
+}
 
 function renderizarDividas() {
   const container = document.getElementById('lista-dividas');
@@ -1819,9 +1829,14 @@ function editarTaxaJuros(id) {
   const valorInicial = taxaAtualConhecida ? String(divida.taxaJuros) : '';
   const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, valorInicial));
   if (isNaN(novaTaxa) || novaTaxa < 0) return;
+  const taxaAnterior = divida.taxaJuros;
+  const informadoAnterior = divida.taxaJurosInformada;
   divida.taxaJuros = novaTaxa;
   divida.taxaJurosInformada = true;
-  salvar('dividas', dividas);
+  if (!(await salvar('dividas', dividas))) {
+    divida.taxaJuros = taxaAnterior;
+    divida.taxaJurosInformada = informadoAnterior;
+  }
   atualizarTudo();
 }
 
