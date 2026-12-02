@@ -12,7 +12,7 @@
    Ao publicar uma nova versão do app, aumente CACHE_VERSION para que
    os usuários recebam os arquivos atualizados.
    ================================================================== */
-const CACHE_VERSION = 'fincontrol-v1';
+const CACHE_VERSION = 'fincontrol-v2';
 const ARQUIVOS_ESSENCIAIS = [
   './',
   './index.html',
