@@ -1270,9 +1270,40 @@ function validarPacoteBackupCifrado(pacote) {
 }
 async function restaurarPacoteBackupCifrado(pacote) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
+
+  // Substitui somente o cofre da conta restaurada. A exclusão e a gravação
+  // são atômicas: se qualquer etapa falhar, o IndexedDB reverte a transação.
   await db.transaction('rw', db.contas, db.cofre, async () => {
+    await db.cofre.where('conta').equals(pacote.conta.email).delete();
     await db.contas.put(pacote.conta);
-    await db.cofre.bulkPut(pacote.dados);
+    if (pacote.dados.length) await db.cofre.bulkPut(pacote.dados);
+  });
+}
+
+async function restaurarBackupLegado(pacote) {
+  if (!contaAtiva || !chaveMestraAtual || !pacote ||
+      typeof pacote !== 'object' || Array.isArray(pacote)) {
+    throw new Error('Backup antigo inválido ou conta bloqueada.');
+  }
+
+  const chaves = Object.keys(pacote);
+  if (!chaves.length || chaves.some(base =>
+      !BASES_CONHECIDAS.includes(base) ||
+      pacote[base] === null || pacote[base] === undefined)) {
+    throw new Error('Backup antigo contém campos inválidos ou não reconhecidos.');
+  }
+
+  // Cifra tudo antes de tocar no cofre; falha de cifra mantém os dados atuais.
+  const registros = [];
+  for (const base of chaves) {
+    const cifrado = await criptografarValor(pacote[base]);
+    registros.push({ conta: contaAtiva, chave: base, ...cifrado });
+  }
+
+  // Restauração integral e atômica, sem afetar nenhuma outra conta.
+  await db.transaction('rw', db.cofre, async () => {
+    await db.cofre.where('conta').equals(contaAtiva).delete();
+    if (registros.length) await db.cofre.bulkPut(registros);
   });
 }
 
@@ -1300,7 +1331,7 @@ function importarBackup(arquivo) {
       } else {
         // Compatibilidade com backups antigos do FinControl 2.0 (JSON em texto puro)
         if (!contaAtiva) { alert('Este é um backup antigo (não criptografado) do FinControl 2.0. Desbloqueie ou crie uma conta primeiro, depois importe de novo para protegê-lo com sua senha mestra.'); return; }
-        for (const base of Object.keys(pacote)) { if (pacote[base] !== null && pacote[base] !== undefined) await salvar(base, pacote[base]); }
+        await restaurarBackupLegado(pacote);
         alert('Backup antigo importado e agora protegido com criptografia! A página vai recarregar.');
         location.reload();
       }
