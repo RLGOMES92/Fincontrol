@@ -40,7 +40,15 @@ self.addEventListener('activate', (evento) => {
 });
 
 self.addEventListener('fetch', (evento) => {
-  if (evento.request.method !== 'GET') return; // nunca cacheia POST/PUT (ex: uploads ao Google Drive)
+  if (evento.request.method !== 'GET') return;
+
+  // Nunca intercepta recursos externos nem requisições autenticadas.
+  // Em especial, respostas do Google Drive (backups) não devem entrar no cache
+  // do app shell, mesmo que a resposta seja HTTP 200.
+  const url = new URL(evento.request.url);
+  if (url.origin !== self.location.origin ||
+      evento.request.headers.has('Authorization') ||
+      evento.request.cache === 'no-store') return;
 
   evento.respondWith(
     caches.open(CACHE_VERSION).then(async (cache) => {
