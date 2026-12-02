@@ -1416,7 +1416,8 @@ async function listarBackupsDoDrive() {
 
 async function restaurarBackupDoDrive(idArquivo) {
   try {
-    const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${idArquivo}?alt=media`, {
+    if (typeof idArquivo !== 'string' || !idArquivo.trim()) throw new Error('identificador de backup inválido');
+    const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(idArquivo)}?alt=media`, {
       headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
     });
     const pacote = await resposta.json();
