@@ -1633,6 +1633,7 @@ function editarTaxaJuros(id) {
   const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, divida.taxaJuros || 0));
   if (isNaN(novaTaxa) || novaTaxa < 0) return;
   divida.taxaJuros = novaTaxa;
+  divida.taxaJurosInformada = true;
   salvar('dividas', dividas);
   atualizarTudo();
 }
@@ -2567,7 +2568,7 @@ function finiaEscapar(valor) {
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
   });
 }
-function finiaMoeda(valor) { return formatarMoeda(Number.isFinite(valor) ? valor : 0); }
+function finiaMoeda(valor) { return privacidadeAtiva ? '••••••' : formatarMoeda(Number.isFinite(valor) ? valor : 0); }
 function finiaPeriodo() {
   const agora = new Date();
   const inicio = new Date(agora); inicio.setDate(agora.getDate() - 89); inicio.setHours(0,0,0,0);
