@@ -1624,44 +1624,53 @@ async function enviarBackupParaDrive() {
 }
 
 async function listarBackupsDoDrive() {
-  if (!tokenAcessoGoogle) { alert('Conecte-se ao Google Drive primeiro.'); return; }
+  const tokenOperacao = tokenAcessoGoogle;
+  if (!tokenOperacao) { alert('Conecte-se ao Google Drive primeiro.'); return; }
   const modal = new bootstrap.Modal(document.getElementById('modalDriveBackups'));
-  document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-secondary mb-0">Carregando...</p>';
+  const lista = document.getElementById('lista-drive-backups');
+  lista.innerHTML = '<p class="text-center text-secondary mb-0">Carregando...</p>';
   modal.show();
   try {
     const resposta = await fetch(`https://www.googleapis.com/drive/v3/files?q=name contains 'fincontrol-backup'&fields=files(id,name,createdTime)&orderBy=createdTime desc`, {
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
+      headers: { 'Authorization': `Bearer ${tokenOperacao}` }
     });
+    if (!resposta.ok) throw new Error('falha ao listar backups do Drive');
     const dados = await resposta.json();
-    const arquivos = dados.files || [];
-    if (arquivos.length === 0) { document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-secondary mb-0">Nenhum backup encontrado no Drive ainda.</p>'; return; }
-    document.getElementById('lista-drive-backups').innerHTML = arquivos.map(a => `
+    if (tokenAcessoGoogle !== tokenOperacao) throw new Error('A conexão com o Google Drive mudou durante a consulta.');
+    if (!dados || !Array.isArray(dados.files)) throw new Error('resposta inválida do Google Drive');
+    const arquivos = dados.files.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string');
+    if (arquivos.length === 0) { lista.innerHTML = '<p class="text-center text-secondary mb-0">Nenhum backup encontrado no Drive ainda.</p>'; return; }
+    lista.innerHTML = arquivos.map(a => `
       <div class="drive-backup-item">
-        <div><div class="nome">${finiaEscapar(a.name)}</div><div class="data">${new Date(a.createdTime).toLocaleString('pt-BR')}</div></div>
+        <div><div class="nome">${finiaEscapar(a.name)}</div><div class="data">${a.createdTime ? new Date(a.createdTime).toLocaleString('pt-BR') : 'Data indisponível'}</div></div>
         <button class="btn btn-sm btn-primary" data-restaurar-backup="${finiaEscapar(a.id)}"><i class="bi bi-cloud-download-fill"></i> Restaurar</button>
       </div>`).join('');
     document.querySelectorAll('[data-restaurar-backup]').forEach(btn => btn.addEventListener('click', () => restaurarBackupDoDrive(btn.dataset.restaurarBackup)));
   } catch (erro) {
     console.error('Erro ao listar backups do Drive:', erro);
-    document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-danger mb-0">Erro ao acessar o Google Drive.</p>';
+    if (tokenAcessoGoogle === tokenOperacao) lista.innerHTML = '<p class="text-center text-danger mb-0">Erro ao acessar o Google Drive. Verifique a conexão e tente novamente.</p>';
   }
 }
 
 async function restaurarBackupDoDrive(idArquivo) {
+  const tokenOperacao = tokenAcessoGoogle;
+  if (!tokenOperacao) { alert('Conecte-se ao Google Drive primeiro.'); return; }
   try {
     if (typeof idArquivo !== 'string' || !idArquivo.trim()) throw new Error('identificador de backup inválido');
     const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(idArquivo)}?alt=media`, {
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
+      headers: { 'Authorization': `Bearer ${tokenOperacao}` }
     });
     if (!resposta.ok) throw new Error('falha ao baixar backup do Drive');
     const pacote = await resposta.json();
+    if (tokenAcessoGoogle !== tokenOperacao) throw new Error('A conexão com o Google Drive mudou durante o download.');
+    if (!validarPacoteBackupCifrado(pacote)) throw new Error('backup baixado inválido');
     const restaurado = await restaurarPacoteBackupCifrado(pacote);
     if (!restaurado) return;
-    alert(`Backup da conta "${pacote.conta.nome}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
+    alert(`Backup da conta "${finiaEscapar(pacote.conta.nome)}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
     location.reload();
   } catch (erro) {
     console.error('Erro ao restaurar backup do Drive:', erro);
-    alert('Não foi possível restaurar este backup.');
+    alert('Não foi possível restaurar este backup. Verifique a conexão e a validade do arquivo.');
   }
 }
 
