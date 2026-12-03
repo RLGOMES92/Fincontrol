@@ -1089,10 +1089,11 @@ async function criptografarValor(valor) {
   const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveMestraAtual, dados);
   return { iv: bufferParaBase64(iv), dados: bufferParaBase64(cifrado) };
 }
-async function descriptografarValor(registro) {
+async function descriptografarValor(registro, chave = chaveMestraAtual) {
+  if (!chave) throw new Error('Cofre bloqueado durante a descriptografia.');
   const iv = base64ParaBuffer(registro.iv);
   const dadosCifrados = base64ParaBuffer(registro.dados);
-  const decifrado = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, chaveMestraAtual, dadosCifrados);
+  const decifrado = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, chave, dadosCifrados);
   return JSON.parse(new TextDecoder().decode(decifrado));
 }
 
@@ -1178,10 +1179,13 @@ async function salvarLote(registros) {
 
 async function carregar(base, valorPadrao) {
   if (!chaveMestraAtual || !contaAtiva) return valorPadrao;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
   try {
-    const registro = await db.cofre.get([contaAtiva, base]);
-    if (!registro) return valorPadrao;
-    return await descriptografarValor(registro);
+    const registro = await db.cofre.get([emailOperacao, base]);
+    if (!registro || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) return valorPadrao;
+    const valor = await descriptografarValor(registro, chaveOperacao);
+    return contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao ? valor : valorPadrao;
   } catch (erro) {
     console.error(`Falha ao decifrar "${base}" (dado corrompido ou chave incorreta), usando valor padrão.`, erro);
     return valorPadrao;
@@ -1193,29 +1197,35 @@ function avisarErroArmazenamento() {
 
 /* Recarrega todo o estado em memória a partir da conta desbloqueada —
    chamado sempre após desbloquear, criar conta ou trocar de conta. */
-async function carregarEstrito(base, valorPadrao) {
-  if (!chaveMestraAtual || !contaAtiva) throw new Error('A conta foi bloqueada durante a leitura.');
-  const registro = await db.cofre.get([contaAtiva, base]);
+async function carregarEstrito(base, valorPadrao, emailOperacao, chaveOperacao) {
+  const email = emailOperacao || contaAtiva;
+  const chave = chaveOperacao || chaveMestraAtual;
+  if (!chave || !email || contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A conta foi bloqueada ou trocada durante a leitura.');
+  const registro = await db.cofre.get([email, base]);
+  if (contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A sessão mudou durante a leitura.');
   if (!registro) return valorPadrao;
-  // Não transforma falha de autenticação/descriptografia em dados vazios.
-  return await descriptografarValor(registro);
+  const valor = await descriptografarValor(registro, chave);
+  if (contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A sessão mudou durante a descriptografia.');
+  return valor;
 }
 
 async function carregarTudoDoBanco() {
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  if (!emailOperacao || !chaveOperacao) return false;
   try {
-    // Carrega tudo em variáveis temporárias; só publica o estado na interface
-    // quando todos os registros existentes puderem ser autenticados.
     const dados = {
-      transacoes: await carregarEstrito('transacoes', []),
-      dividas: await carregarEstrito('dividas', []),
-      cofreTotal: await carregarEstrito('cofre_total', 0),
-      valorHora: await carregarEstrito('valor_hora', 0),
-      potes: await carregarEstrito('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 }),
-      reserva: await carregarEstrito('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 }),
-      fundos: await carregarEstrito('fundos', []),
-      checkinUltimo: await carregarEstrito('checkin_ultimo', null),
-      chavesImportadas: await carregarEstrito('chaves_importadas', [])
+      transacoes: await carregarEstrito('transacoes', [], emailOperacao, chaveOperacao),
+      dividas: await carregarEstrito('dividas', [], emailOperacao, chaveOperacao),
+      cofreTotal: await carregarEstrito('cofre_total', 0, emailOperacao, chaveOperacao),
+      valorHora: await carregarEstrito('valor_hora', 0, emailOperacao, chaveOperacao),
+      potes: await carregarEstrito('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 }, emailOperacao, chaveOperacao),
+      reserva: await carregarEstrito('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 }, emailOperacao, chaveOperacao),
+      fundos: await carregarEstrito('fundos', [], emailOperacao, chaveOperacao),
+      checkinUltimo: await carregarEstrito('checkin_ultimo', null, emailOperacao, chaveOperacao),
+      chavesImportadas: await carregarEstrito('chaves_importadas', [], emailOperacao, chaveOperacao)
     };
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou antes de publicar os dados carregados.');
 
     transacoes = dados.transacoes;
     dividas = dados.dividas;
@@ -1234,15 +1244,17 @@ async function carregarTudoDoBanco() {
     return true;
   } catch (erro) {
     console.error('Falha ao validar os dados da conta; nenhum estado parcial foi exibido:', erro);
-    chaveMestraAtual = null;
-    contaAtiva = null;
-    transacoes = []; dividas = []; fundos = [];
-    potes = { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 };
-    reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
-    cofreTotal = 0; valorHora = 0; checkinUltimo = null; chavesImportadas = [];
-    document.getElementById('tela-bloqueio').style.display = 'flex';
-    await mostrarSelecaoContas();
-    mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
+    if (contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao) {
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      transacoes = []; dividas = []; fundos = [];
+      potes = { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 };
+      reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
+      cofreTotal = 0; valorHora = 0; checkinUltimo = null; chavesImportadas = [];
+      document.getElementById('tela-bloqueio').style.display = 'flex';
+      await mostrarSelecaoContas();
+      mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
+    }
     return false;
   }
 }
@@ -2452,7 +2464,7 @@ function inicializarFormularioDesbloquear() {
       const chaveTentativa = await derivarChave(senha, salt);
       chaveMestraAtual = chaveTentativa;
       try {
-        const resultado = await descriptografarValor(conta.verificacao);
+        const resultado = await descriptografarValor(conta.verificacao, chaveTentativa);
         if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
       } catch (erro) {
         chaveMestraAtual = chaveAnterior;
