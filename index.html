@@ -1410,6 +1410,13 @@ async function restaurarBackupLegado(pacote) {
 
   const emailOperacao = contaAtiva;
   const chaveOperacao = chaveMestraAtual;
+  if (!confirm(
+    'Este backup antigo não é criptografado. Restaurá-lo substituirá TODOS os dados atuais da conta "' +
+    emailOperacao + '". A operação não pode ser desfeita. Deseja continuar?'
+  )) return false;
+  if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) {
+    throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+  }
   const chaves = Object.keys(pacote);
   if (!chaves.length || chaves.some(base =>
       !BASES_CONHECIDAS.includes(base) ||
@@ -1431,6 +1438,7 @@ async function restaurarBackupLegado(pacote) {
     await db.cofre.where('conta').equals(emailOperacao).delete();
     if (registros.length) await db.cofre.bulkPut(registros);
   });
+  return true;
 }
 
 async function exportarBackup() {
@@ -1467,7 +1475,8 @@ function importarBackup(arquivo) {
       } else {
         // Compatibilidade com backups antigos do FinControl 2.0 (JSON em texto puro)
         if (!contaAtiva) { alert('Este é um backup antigo (não criptografado) do FinControl 2.0. Desbloqueie ou crie uma conta primeiro, depois importe de novo para protegê-lo com sua senha mestra.'); return; }
-        await restaurarBackupLegado(pacote);
+        const restaurado = await restaurarBackupLegado(pacote);
+        if (!restaurado) return;
         alert('Backup antigo importado e agora protegido com criptografia! A página vai recarregar.');
         location.reload();
       }
