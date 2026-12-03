@@ -25,9 +25,10 @@ const ARQUIVOS_ESSENCIAIS = [
 
 self.addEventListener('install', (evento) => {
   evento.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(ARQUIVOS_ESSENCIAIS)).catch((e) => console.warn('Pré-cache parcial:', e))
+    caches.open(CACHE_VERSION)
+      .then((cache) => cache.addAll(ARQUIVOS_ESSENCIAIS))
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (evento) => {
