@@ -1387,6 +1387,11 @@ function validarPacoteBackupCifrado(pacote) {
 async function restaurarPacoteBackupCifrado(pacote) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
 
+  const contaExistente = await db.contas.get(pacote.conta.email);
+  if (contaExistente && !confirm(
+    'Já existe uma conta com este e-mail neste navegador. Restaurar este backup substituirá TODOS os dados atuais dessa conta e também os dados de acesso. Depois, será necessário usar a senha mestra do backup. Deseja continuar?'
+  )) return false;
+
   // Substitui somente o cofre da conta restaurada. A exclusão e a gravação
   // são atômicas: se qualquer etapa falhar, o IndexedDB reverte a transação.
   await db.transaction('rw', db.contas, db.cofre, async () => {
@@ -1394,6 +1399,7 @@ async function restaurarPacoteBackupCifrado(pacote) {
     await db.contas.put(pacote.conta);
     if (pacote.dados.length) await db.cofre.bulkPut(pacote.dados);
   });
+  return true;
 }
 
 async function restaurarBackupLegado(pacote) {
@@ -1454,7 +1460,8 @@ function importarBackup(arquivo) {
     try {
       const pacote = JSON.parse(e.target.result);
       if (pacote && pacote.versao === 'fincontrol-3.0') {
-        await restaurarPacoteBackupCifrado(pacote);
+        const restaurado = await restaurarPacoteBackupCifrado(pacote);
+        if (!restaurado) return;
         alert(`Backup criptografado da conta "${pacote.conta.nome}" importado! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
         location.reload();
       } else {
@@ -1620,7 +1627,8 @@ async function restaurarBackupDoDrive(idArquivo) {
     });
     if (!resposta.ok) throw new Error('falha ao baixar backup do Drive');
     const pacote = await resposta.json();
-    await restaurarPacoteBackupCifrado(pacote);
+    const restaurado = await restaurarPacoteBackupCifrado(pacote);
+    if (!restaurado) return;
     alert(`Backup da conta "${pacote.conta.nome}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
     location.reload();
   } catch (erro) {
