@@ -2341,31 +2341,43 @@ function existemDadosAntigosNoLocalStorage() {
   return BASES_CONHECIDAS.some(base => localStorage.getItem(`dados_${id}_${base}`) !== null);
 }
 async function migrarDadosAntigosParaContaAtual() {
+  if (!contaAtiva || !chaveMestraAtual) return false;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
   const id = localStorage.getItem('f_usuario_logado') || 'visitante';
   const chavesMigradas = [];
+  const validarSessao = () => {
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) {
+      throw new Error('A sessão mudou durante a migração dos dados antigos.');
+    }
+  };
 
   // Primeiro copia e confirma cada registro no cofre criptografado.
-  // Se qualquer leitura, conversão ou gravação falhar, preserva TODO o legado.
+  // Toda a operação fica vinculada à conta desbloqueada no início.
   try {
     for (const base of BASES_CONHECIDAS) {
+      validarSessao();
       const bruto = localStorage.getItem(`dados_${id}_${base}`);
       if (bruto === null) continue;
 
       const valor = JSON.parse(bruto);
+      // salvar captura a conta e a chave de forma síncrona antes do primeiro await.
       const salvo = await salvar(base, valor);
+      validarSessao();
       if (!salvo) throw new Error('Não foi possível confirmar a gravação de ' + base);
       chavesMigradas.push(base);
     }
+    validarSessao();
   } catch (erro) {
     console.error('Migração interrompida; os dados antigos foram preservados:', erro);
-    if (contaAtiva) localStorage.setItem('f_migracao_pendente_email', contaAtiva);
+    localStorage.setItem('f_migracao_pendente_email', emailOperacao);
     alert('Não foi possível concluir a migração dos dados antigos. A cópia original foi preservada neste navegador. Desbloqueie novamente esta mesma conta após corrigir o problema para tentar outra vez.');
     return false;
   }
 
-  // Só remove as fontes depois que todas as gravações foram confirmadas.
+  // Só remove as fontes depois que todas as gravações e a sessão foram confirmadas.
   chavesMigradas.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
-  if (localStorage.getItem('f_migracao_pendente_email') === contaAtiva) {
+  if (localStorage.getItem('f_migracao_pendente_email') === emailOperacao) {
     localStorage.removeItem('f_migracao_pendente_email');
   }
   return true;
