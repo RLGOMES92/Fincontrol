@@ -1083,10 +1083,11 @@ async function derivarChave(senha, saltBytes) {
     material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
   );
 }
-async function criptografarValor(valor) {
+async function criptografarValor(valor, chave = chaveMestraAtual) {
+  if (!chave) throw new Error('Cofre bloqueado durante a criptografia.');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const dados = new TextEncoder().encode(JSON.stringify(valor));
-  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveMestraAtual, dados);
+  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chave, dados);
   return { iv: bufferParaBase64(iv), dados: bufferParaBase64(cifrado) };
 }
 async function descriptografarValor(registro, chave = chaveMestraAtual) {
@@ -1401,6 +1402,8 @@ async function restaurarBackupLegado(pacote) {
     throw new Error('Backup antigo inválido ou conta bloqueada.');
   }
 
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
   const chaves = Object.keys(pacote);
   if (!chaves.length || chaves.some(base =>
       !BASES_CONHECIDAS.includes(base) ||
@@ -1411,13 +1414,15 @@ async function restaurarBackupLegado(pacote) {
   // Cifra tudo antes de tocar no cofre; falha de cifra mantém os dados atuais.
   const registros = [];
   for (const base of chaves) {
-    const cifrado = await criptografarValor(pacote[base]);
-    registros.push({ conta: contaAtiva, chave: base, ...cifrado });
+    const cifrado = await criptografarValor(pacote[base], chaveOperacao);
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a restauração. Nenhum dado foi substituído.');
+    registros.push({ conta: emailOperacao, chave: base, ...cifrado });
   }
 
   // Restauração integral e atômica, sem afetar nenhuma outra conta.
+  if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
   await db.transaction('rw', db.cofre, async () => {
-    await db.cofre.where('conta').equals(contaAtiva).delete();
+    await db.cofre.where('conta').equals(emailOperacao).delete();
     if (registros.length) await db.cofre.bulkPut(registros);
   });
 }
@@ -2424,7 +2429,7 @@ function inicializarFormularioCriarConta() {
       const salt = crypto.getRandomValues(new Uint8Array(16));
       chaveMestraAtual = await derivarChave(senha, salt);
       contaAtiva = email;
-      const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
+      const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' }, chaveMestraAtual);
       await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
 
       if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
