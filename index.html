@@ -1449,10 +1449,14 @@ async function restaurarBackupLegado(pacote) {
   }
 
   // Restauração integral e atômica, sem afetar nenhuma outra conta.
-  if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+  const sessaoContinua = () => contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao;
+  if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
   await db.transaction('rw', db.cofre, async () => {
+    if (!sessaoContinua()) throw new Error('A sessão mudou antes da gravação. Nenhum dado foi substituído.');
     await db.cofre.where('conta').equals(emailOperacao).delete();
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração. A transação foi cancelada.');
     if (registros.length) await db.cofre.bulkPut(registros);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração. A transação foi cancelada.');
   });
   return true;
 }
