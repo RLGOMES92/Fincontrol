@@ -3009,8 +3009,10 @@ function finiaVazamentos(b) {
   const ehTarifa=function(s){return /tarifa|anuidade|manutencao de conta/i.test(s);};
   const ehDelivery=function(s){return /delivery|ifood|rappi|uber eats/i.test(s);};
   const soma=function(arr){return arr.reduce(function(s,t){return s+(Number(t.valor)||0);},0);};
-  const assin=lista.filter(function(t){return ehAssinatura(textoDe(t));});
-  const tarifas=lista.filter(function(t){const s=textoDe(t);return !ehAssinatura(s)&&ehTarifa(s);});
+  // Tarifa/anuidade tem prioridade sobre a palavra genérica "assinatura".
+  // Assim, "Tarifa de assinatura" não é apresentada como streaming/serviço.
+  const assin=lista.filter(function(t){const s=textoDe(t);return ehAssinatura(s)&&!ehTarifa(s);});
+  const tarifas=lista.filter(function(t){return ehTarifa(textoDe(t));});
   const delivery=lista.filter(function(t){const s=textoDe(t);return !ehAssinatura(s)&&!ehTarifa(s)&&ehDelivery(s);});
   const achados=lista.filter(function(t){const s=textoDe(t);return ehAssinatura(s)||ehTarifa(s)||ehDelivery(s);});
   const recorrentes={}; lista.forEach(function(t){const k=String(t.desc||'').toLowerCase().trim();if(k)recorrentes[k]=(recorrentes[k]||0)+1;});
