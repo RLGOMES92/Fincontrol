@@ -1584,28 +1584,42 @@ function conectarGoogleDrive() {
 }
 
 async function enviarBackupParaDrive() {
-  if (!tokenAcessoGoogle) { alert('Conecte-se ao Google Drive primeiro.'); return; }
-  const conta = await db.contas.get(contaAtiva);
-  const linhas = await db.cofre.where('conta').equals(contaAtiva).toArray();
-  const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
-  const nomeArquivo = `fincontrol-backup-${contaAtiva}-${new Date().toISOString().split('T')[0]}.json`;
-
-  const metadados = { name: nomeArquivo, mimeType: 'application/json' };
-  const corpoMultipart =
-    `--fincontrol_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadados)}\r\n` +
-    `--fincontrol_boundary\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(pacote)}\r\n--fincontrol_boundary--`;
+  if (!tokenAcessoGoogle || !contaAtiva || !chaveMestraAtual) { alert('Desbloqueie sua conta e conecte-se ao Google Drive primeiro.'); return; }
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const tokenOperacao = tokenAcessoGoogle;
 
   try {
+    const conta = await db.contas.get(emailOperacao);
+    if (!conta || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao || tokenAcessoGoogle !== tokenOperacao) {
+      throw new Error('A sessão mudou durante a preparação do backup.');
+    }
+    const linhas = await db.cofre.where('conta').equals(emailOperacao).toArray();
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao || tokenAcessoGoogle !== tokenOperacao) {
+      throw new Error('A sessão mudou durante a preparação do backup.');
+    }
+    if (linhas.length !== BASES_CONHECIDAS.length || !BASES_CONHECIDAS.every(base => linhas.some(linha => linha.chave === base))) {
+      throw new Error('O cofre não contém todos os registros esperados; backup não enviado.');
+    }
+    const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
+    if (!validarPacoteBackupCifrado(pacote)) throw new Error('O pacote de backup não passou na validação.');
+    const nomeArquivo = `fincontrol-backup-${emailOperacao}-${new Date().toISOString().split('T')[0]}.json`;
+
+    const metadados = { name: nomeArquivo, mimeType: 'application/json' };
+    const corpoMultipart =
+      `--fincontrol_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadados)}\r\n` +
+      `--fincontrol_boundary\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(pacote)}\r\n--fincontrol_boundary--`;
+
     const resposta = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}`, 'Content-Type': 'multipart/related; boundary=fincontrol_boundary' },
+      headers: { 'Authorization': `Bearer ${tokenOperacao}`, 'Content-Type': 'multipart/related; boundary=fincontrol_boundary' },
       body: corpoMultipart
     });
-    if (!resposta.ok) throw new Error(await resposta.text());
-    exibirAlertaRobo('Backup enviado', 'Seu backup cifrado foi salvo com sucesso no seu Google Drive.', 'atencao');
+    if (!resposta.ok) throw new Error('O Google Drive recusou o backup: ' + await resposta.text());
+    exibirAlertaRobo('Backup enviado', 'Seu backup cifrado da conta ' + emailOperacao + ' foi salvo no Google Drive.', 'atencao');
   } catch (erro) {
     console.error('Erro ao enviar backup ao Drive:', erro);
-    alert('Não foi possível enviar o backup ao Google Drive. Tente novamente.');
+    alert('Não foi possível enviar o backup ao Google Drive. Confira a conexão e tente novamente.');
   }
 }
 
