@@ -2011,64 +2011,61 @@ function simularQuitacao(dividasAtivas, valorExtraMensal, estrategia) {
 }
 
 function compararEstrategiasQuitacao() {
-  const dividasAtivas = dividas.filter(d => d.parcelasPagas < d.parcelas);
+  const ativas = dividas.filter(d => Number(d.parcelasPagas) < Number(d.parcelas));
   const container = document.getElementById('resultado-comparador');
+  if (!container) return;
 
-  if (dividasAtivas.length === 0) {
+  if (!ativas.length) {
     container.innerHTML = '<p class="text-secondary text-center mb-0">Você não tem dívidas ativas para comparar. 🎉</p>';
     return;
   }
 
-  const taxaConhecida = d => d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0);
-  const semTaxa = dividasAtivas.filter(d => !taxaConhecida(d));
-  if (semTaxa.length) {
-    container.innerHTML = `
-      <div class="alert alert-warning mb-0">
-        <strong>Comparação incompleta — taxas pendentes</strong>
-        <p class="mb-2">Não é seguro estimar prazo ou juros enquanto todas as dívidas ativas não tiverem uma taxa mensal confirmada. As taxas ausentes não serão tratadas como 0%.</p>
-        <ul class="mb-2">${semTaxa.map(d => '<li>' + String(d.nome || 'Dívida sem nome').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) + '</li>').join('')}</ul>
-        <span class="small">Informe a taxa de cada dívida no lápis ao lado de “Taxa de Juros”. Se a taxa contratual for realmente zero, registre 0.</span>
-      </div>`;
-    return;
-  }
+  // O cadastro guarda parcelas contratuais, não o saldo principal atualizado,
+  // CET, amortização ou regras de liquidação antecipada. Não é correto reaplicar
+  // juros sobre a soma das parcelas nem apresentar prazo/economia simulados.
+  const taxaConhecida = d => d.taxaJurosInformada === true ||
+    (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0);
+  const saldoContratualRestante = d =>
+    Math.max(0, Number(d.valorParcela) || 0) *
+    Math.max(0, Number(d.parcelas) - Number(d.parcelasPagas));
 
-  const extraMensal = parseFloat(document.getElementById('comparador-extra-mensal').value) || 0;
-  const bolaDeNeve = simularQuitacao(dividasAtivas, extraMensal, 'bola_de_neve');
-  const avalanche = simularQuitacao(dividasAtivas, extraMensal, 'avalanche');
+  const bolaDeNeve = ativas.slice().sort((a, b) =>
+    saldoContratualRestante(a) - saldoContratualRestante(b));
+  const avalanche = ativas.slice().sort((a, b) => {
+    const aConhecida = taxaConhecida(a);
+    const bConhecida = taxaConhecida(b);
+    if (aConhecida !== bConhecida) return aConhecida ? -1 : 1;
+    return (Number(b.taxaJuros) || 0) - (Number(a.taxaJuros) || 0);
+  });
 
-  const temJurosInformados = true;
-  const maisRapida = bolaDeNeve.meses <= avalanche.meses ? 'bola_de_neve' : 'avalanche';
-  const maisBarata = bolaDeNeve.jurosTotalPago <= avalanche.jurosTotalPago ? 'bola_de_neve' : 'avalanche';
+  const lista = (itens, estrategia) => '<ol class="mb-0">' + itens.map(d => {
+    const total = finiaMoeda(saldoContratualRestante(d));
+    const taxa = taxaConhecida(d)
+      ? Number(d.taxaJuros).toFixed(2) + '% a.m.'
+      : 'taxa não informada';
+    return '<li class="mb-2"><strong>' + finiaEscapar(d.nome || 'Dívida sem nome') +
+      '</strong> — ' + total + ' em parcelas contratuais restantes; ' + taxa + '.</li>';
+  }).join('') + '</ol>';
 
-  const cardEstrategia = (nome, chave, resultado, icone) => `
-    <div class="col-md-6">
-      <div class="estrategia-card ${chave === maisBarata ? 'vencedora' : ''}">
-        <h6><i class="bi ${icone}"></i> ${nome} ${chave === maisBarata ? '<span class="badge" style="background:rgba(0,255,171,.15); color:var(--green); font-size:.65rem;">Economiza mais</span>' : ''}</h6>
-        <div class="estrategia-metrica"><span>Tempo até quitar tudo</span><span class="font-mono fw-bold">${resultado.meses} meses</span></div>
-        <div class="estrategia-metrica"><span>Data estimada de quitação total</span><span class="font-mono">${nomeMesChave(somarMeses(chaveMesAtual(), resultado.meses - 1))}</span></div>
-        <div class="estrategia-metrica"><span>Total pago em juros</span><span class="font-mono" style="color:var(--pink);">${temJurosInformados ? formatarMoeda(resultado.jurosTotalPago) : 'sem taxa informada'}</span></div>
-      </div>
-    </div>`;
-
-  let html = '<div class="row g-3">';
-  html += cardEstrategia('Bola de Neve', 'bola_de_neve', bolaDeNeve, 'bi-snow2');
-  html += cardEstrategia('Avalanche', 'avalanche', avalanche, 'bi-cloud-lightning-rain-fill');
-  html += '</div>';
-
-  const diferencaMesesTotal = Math.abs(bolaDeNeve.meses - avalanche.meses);
-  const diferencaJuros = Math.abs(bolaDeNeve.jurosTotalPago - avalanche.jurosTotalPago);
-
-  html += `<p class="text-secondary mt-3 mb-0" style="font-size:.85rem;">`;
-  if (!temJurosInformados) {
-    html += `💡 Como nenhuma dívida tem taxa de juros informada, os dois métodos terminam no mesmo prazo — a diferença real da Avalanche só aparece quando as taxas de juros são cadastradas (clique no lápis ✏️ ao lado de "Taxa de Juros" em cada dívida).`;
-  } else if (diferencaMesesTotal === 0 && diferencaJuros < 1) {
-    html += `Neste cenário, as duas estratégias praticamente empatam. Vá de Bola de Neve se motivação for o mais importante.`;
-  } else {
-    html += `🏆 A <strong>${maisBarata === 'avalanche' ? 'Avalanche' : 'Bola de Neve'}</strong> economiza aproximadamente <strong>${formatarMoeda(diferencaJuros)}</strong> em juros${diferencaMesesTotal > 0 ? ` e termina ${diferencaMesesTotal} ${diferencaMesesTotal === 1 ? 'mês' : 'meses'} ${maisRapida === maisBarata ? 'antes' : 'depois'}` : ''} em comparação com a outra estratégia neste cenário.`;
-  }
-  html += `</p>`;
-
-  container.innerHTML = html;
+  const semTaxa = ativas.filter(d => !taxaConhecida(d));
+  const extra = Math.max(0, Number(document.getElementById('comparador-extra-mensal')?.value) || 0);
+  container.innerHTML =
+    '<div class="row g-3">' +
+      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-snow2"></i> Bola de Neve</h6>' +
+      '<p class="small text-secondary">Prioriza o menor total de parcelas contratuais restantes.</p>' +
+      lista(bolaDeNeve, 'bola_de_neve') + '</div></div>' +
+      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-cloud-lightning-rain-fill"></i> Avalanche</h6>' +
+      '<p class="small text-secondary">Prioriza a maior taxa mensal conhecida; taxas ausentes ficam no fim.</p>' +
+      lista(avalanche, 'avalanche') + '</div></div>' +
+    '</div>' +
+    '<div class="alert alert-warning mt-3 mb-0">' +
+      '<strong>Comparação de ordem, não de economia ou prazo.</strong>' +
+      '<p class="mb-1">O cadastro atual não informa saldo devedor atualizado, CET completo nem composição de amortização. Por isso, o FinControl não calcula meses para quitar nem juros economizados: esses números seriam imprecisos.</p>' +
+      '<p class="mb-1">Valor extra mensal informado: <strong>' + finiaMoeda(extra) + '</strong>. Use-o como referência de planejamento, não como previsão de quitação.</p>' +
+      (semTaxa.length
+        ? '<p class="mb-0">Taxas pendentes: ' + semTaxa.map(d => finiaEscapar(d.nome || 'Dívida sem nome')).join(', ') + '. Informe as taxas no lápis ao lado de cada dívida para melhorar a ordem Avalanche. Se a taxa for realmente 0%, registre 0.</p>'
+        : '<p class="mb-0">Confirme taxas e saldo diretamente nos contratos e aplicativos dos credores antes de decidir a estratégia.</p>') +
+    '</div>';
 }
 
 function abrirCronogramaDivida(id) {
