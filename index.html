@@ -1855,7 +1855,7 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
     alert('Informe um nome para a dívida com até 120 caracteres.');
     return;
   }
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(mesInicio)) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mesInicio)) {
     alert('Informe um mês válido para a primeira parcela.');
     return;
   }
