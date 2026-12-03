@@ -1470,6 +1470,9 @@ async function exportarBackup() {
     if (!conta || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
     const linhas = await db.cofre.where('conta').equals(emailOperacao).toArray();
     if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
+    if (linhas.length !== BASES_CONHECIDAS.length || !BASES_CONHECIDAS.every(base => linhas.some(linha => linha.chave === base))) {
+      throw new Error('O cofre não contém todos os registros esperados; backup não exportado.');
+    }
     const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
     const blob = new Blob([JSON.stringify(pacote)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
