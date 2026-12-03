@@ -1392,21 +1392,32 @@ function validarPacoteBackupCifrado(pacote) {
 async function restaurarPacoteBackupCifrado(pacote) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
 
+  // A restauração pode substituir uma conta existente. Vincula a operação
+  // à sessão que a iniciou e aborta a transação se houver troca/bloqueio.
+  const contaSessao = contaAtiva;
+  const chaveSessao = chaveMestraAtual;
+  const sessaoContinua = () => contaAtiva === contaSessao && chaveMestraAtual === chaveSessao;
+
   const contaExistente = await db.contas.get(pacote.conta.email);
+  if (!sessaoContinua()) throw new Error('A sessão mudou durante a preparação da restauração.');
   if (contaExistente && !confirm(
     'Já existe uma conta com este e-mail neste navegador. Restaurar este backup substituirá TODOS os dados atuais dessa conta e também os dados de acesso. Depois, será necessário usar a senha mestra do backup. Deseja continuar?'
   )) return false;
+  if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
 
   // Substitui somente o cofre da conta restaurada. A exclusão e a gravação
-  // são atômicas: se qualquer etapa falhar, o IndexedDB reverte a transação.
+  // são atômicas: qualquer troca de sessão ou falha aborta toda a transação.
   await db.transaction('rw', db.contas, db.cofre, async () => {
+    if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
     await db.cofre.where('conta').equals(pacote.conta.email).delete();
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
     await db.contas.put(pacote.conta);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
     if (pacote.dados.length) await db.cofre.bulkPut(pacote.dados);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
   });
   return true;
 }
-
 async function restaurarBackupLegado(pacote) {
   if (!contaAtiva || !chaveMestraAtual || !pacote ||
       typeof pacote !== 'object' || Array.isArray(pacote)) {
