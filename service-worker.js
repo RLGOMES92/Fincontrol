@@ -46,7 +46,16 @@ self.addEventListener('fetch', (evento) => {
   // Em especial, respostas do Google Drive (backups) não devem entrar no cache
   // do app shell, mesmo que a resposta seja HTTP 200.
   const url = new URL(evento.request.url);
-  if (url.origin !== self.location.origin ||
+  const recursoLocal = url.origin === self.location.origin;
+  // Apenas CDNs públicos de arquivos estáticos usados pela interface.
+  // Não inclui endpoints de API, OAuth ou Google Drive.
+  const cdnEstaticoPermitido = [
+    'https://cdn.jsdelivr.net',
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com'
+  ].includes(url.origin) && ['script', 'style', 'font'].includes(evento.request.destination);
+
+  if ((!recursoLocal && !cdnEstaticoPermitido) ||
       evento.request.headers.has('Authorization') ||
       evento.request.cache === 'no-store') return;
 
