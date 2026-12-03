@@ -1428,15 +1428,24 @@ async function restaurarBackupLegado(pacote) {
 }
 
 async function exportarBackup() {
-  if (!contaAtiva) { alert('Desbloqueie uma conta antes de exportar.'); return; }
-  const conta = await db.contas.get(contaAtiva);
-  const linhas = await db.cofre.where('conta').equals(contaAtiva).toArray();
-  const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
-  const blob = new Blob([JSON.stringify(pacote)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `fincontrol-backup-cifrado-${contaAtiva}-${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  if (!contaAtiva || !chaveMestraAtual) { alert('Desbloqueie uma conta antes de exportar.'); return; }
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  try {
+    const conta = await db.contas.get(emailOperacao);
+    if (!conta || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
+    const linhas = await db.cofre.where('conta').equals(emailOperacao).toArray();
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
+    const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
+    const blob = new Blob([JSON.stringify(pacote)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `fincontrol-backup-cifrado-${emailOperacao}-${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  } catch (erro) {
+    console.error('Falha ao exportar backup:', erro);
+    alert('Não foi possível exportar o backup. A sessão pode ter sido bloqueada ou alterada; tente novamente.');
+  }
 }
 function importarBackup(arquivo) {
   if (!arquivo) return;
