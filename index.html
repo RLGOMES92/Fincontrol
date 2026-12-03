@@ -644,10 +644,10 @@ h1,h2,h3,h4,h5,h6, .logo-text{ font-family:'Orbitron', sans-serif; letter-spacin
                     <option value="Outros">Outros</option>
                   </select>
                 </div>
-                <div class="mb-3"><label class="form-label">Valor Total (R$)</label><input type="number" class="form-control" id="d-valor" step="0.01" placeholder="0,00" required></div>
-                <div class="mb-3"><label class="form-label">Total de Parcelas</label><input type="number" class="form-control" id="d-parcelas" placeholder="Ex: 12" required></div>
+                <div class="mb-3"><label class="form-label">Valor Total (R$)</label><input type="number" class="form-control" id="d-valor" min="0.01" step="0.01" placeholder="0,00" required></div>
+                <div class="mb-3"><label class="form-label">Total de Parcelas</label><input type="number" class="form-control" id="d-parcelas" min="1" max="600" step="1" placeholder="Ex: 12" required></div>
                 <div class="mb-3"><label class="form-label">Mês da 1ª Parcela</label><input type="month" class="form-control" id="d-mes-inicio" required></div>
-                <div class="mb-3"><label class="form-label">Taxa de Juros (% ao mês) — opcional</label><input type="number" class="form-control" id="d-taxa-juros" step="0.01" placeholder="Ex: 2.5"></div>
+                <div class="mb-3"><label class="form-label">Taxa de Juros (% ao mês) — opcional</label><input type="number" class="form-control" id="d-taxa-juros" min="0" step="0.01" placeholder="Ex: 2.5"></div>
                 <button type="submit" class="btn btn-primary w-100">Salvar Dívida</button>
               </form>
             </div>
@@ -1832,15 +1832,39 @@ function renderizarScoreSaude() {
    ================================================================== */
 document.getElementById('form-divida').addEventListener('submit', (e) => {
   e.preventDefault();
-  const total = parseFloat(document.getElementById('d-valor').value);
-  const parcelas = parseInt(document.getElementById('d-parcelas').value);
-  const valorParcela = total / parcelas;
-  const nome = document.getElementById('d-nome').value;
+  const total = Number(document.getElementById('d-valor').value);
+  const parcelas = Number(document.getElementById('d-parcelas').value);
+  const nome = document.getElementById('d-nome').value.trim();
   const categoria = document.getElementById('d-categoria').value;
   const mesInicio = document.getElementById('d-mes-inicio').value || chaveMesAtual();
   const taxaJurosCampo = document.getElementById('d-taxa-juros').value.trim();
   const taxaJurosInformada = taxaJurosCampo !== '';
   const taxaJuros = taxaJurosInformada ? Number(taxaJurosCampo) : null;
+
+  // Validação explícita: os atributos HTML não impedem dados inválidos
+  // quando o formulário é acionado por código ou por dados restaurados.
+  if (!Number.isFinite(total) || total <= 0) {
+    alert('Informe um valor total válido e maior que zero.');
+    return;
+  }
+  if (!Number.isSafeInteger(parcelas) || parcelas < 1 || parcelas > 600) {
+    alert('Informe um número inteiro de parcelas entre 1 e 600.');
+    return;
+  }
+  if (!nome || nome.length > 120) {
+    alert('Informe um nome para a dívida com até 120 caracteres.');
+    return;
+  }
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(mesInicio)) {
+    alert('Informe um mês válido para a primeira parcela.');
+    return;
+  }
+  if (taxaJurosInformada && (!Number.isFinite(taxaJuros) || taxaJuros < 0)) {
+    alert('Informe uma taxa de juros válida e não negativa, ou deixe o campo vazio.');
+    return;
+  }
+
+  const valorParcela = total / parcelas;
 
   const finalizarDivida = async () => {
     const anteriores = dividas.map(d => ({ ...d }));
