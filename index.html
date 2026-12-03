@@ -1370,19 +1370,24 @@ function validarPacoteBackupCifrado(pacote) {
       !validarCampoBase64Backup(pacote.conta.salt, 16) ||
       !pacote.conta.verificacao || !validarCampoBase64Backup(pacote.conta.verificacao.iv, 12) ||
       !validarCampoBase64Backup(pacote.conta.verificacao.dados, 1) ||
-      !Array.isArray(pacote.dados)) return false;
+      !Array.isArray(pacote.dados) ||
+      pacote.dados.length !== BASES_CONHECIDAS.length) return false;
 
+  // Um backup precisa conter exatamente as bases que o aplicativo conhece.
+  // Isso impede restaurar pacotes truncados ou com chaves estranhas que
+  // poderiam deixar a conta incompleta ou impossível de carregar.
   const chaves = new Set();
   for (const registro of pacote.dados) {
     if (!registro || typeof registro !== 'object' ||
         registro.conta !== pacote.conta.email ||
-        typeof registro.chave !== 'string' || !registro.chave.trim() || registro.chave.length > 120 ||
+        typeof registro.chave !== 'string' ||
+        !BASES_CONHECIDAS.includes(registro.chave) ||
         !validarCampoBase64Backup(registro.iv, 12) ||
         !validarCampoBase64Backup(registro.dados, 1) ||
         chaves.has(registro.chave)) return false;
     chaves.add(registro.chave);
   }
-  return true;
+  return BASES_CONHECIDAS.every(base => chaves.has(base));
 }
 async function restaurarPacoteBackupCifrado(pacote) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
