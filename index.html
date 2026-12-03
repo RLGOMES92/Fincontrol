@@ -1570,6 +1570,7 @@ const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 let tokenClientGoogle = null;
 let tokenAcessoGoogle = null;
+let sessaoSolicitacaoGoogle = null;
 
 function googleConfigurado() { return GOOGLE_CLIENT_ID && !GOOGLE_CLIENT_ID.includes('SEU_CLIENT_ID_AQUI'); }
 
@@ -1585,6 +1586,8 @@ function conectarGoogleDrive() {
       client_id: GOOGLE_CLIENT_ID,
       scope: GOOGLE_DRIVE_SCOPE,
       callback: (resposta) => {
+        const sessao = sessaoSolicitacaoGoogle;
+        if (!sessao || contaAtiva !== sessao.conta || chaveMestraAtual !== sessao.chave) return;
         if (resposta.error) { alert('Não foi possível conectar ao Google Drive: ' + resposta.error); return; }
         tokenAcessoGoogle = resposta.access_token;
         document.getElementById('btn-drive-conectar').innerHTML = '<i class="bi bi-check-circle-fill" style="color:var(--green);"></i> Conectado ao Drive';
@@ -1593,6 +1596,7 @@ function conectarGoogleDrive() {
       }
     });
   }
+  sessaoSolicitacaoGoogle = { conta: contaAtiva, chave: chaveMestraAtual };
   tokenClientGoogle.requestAccessToken();
 }
 
@@ -2586,6 +2590,17 @@ async function finalizarDesbloqueio(nome) {
 }
 
 function bloquearApp() {
+  // Invalida também qualquer autorização OAuth mantida em memória. Um callback
+  // atrasado não pode reconectar o Drive depois que o cofre for bloqueado.
+  tokenAcessoGoogle = null;
+  sessaoSolicitacaoGoogle = null;
+  const btnDriveConectar = document.getElementById('btn-drive-conectar');
+  const btnDriveEnviar = document.getElementById('btn-drive-enviar');
+  const btnDriveRestaurar = document.getElementById('btn-drive-restaurar');
+  if (btnDriveConectar) btnDriveConectar.innerHTML = '<i class="bi bi-google"></i> Conectar ao Google Drive';
+  if (btnDriveEnviar) btnDriveEnviar.style.display = 'none';
+  if (btnDriveRestaurar) btnDriveRestaurar.style.display = 'none';
+
   // Limpa primeiro as referências sensíveis em memória antes de exibir a tela de bloqueio.
   chaveMestraAtual = null;
   contaAtiva = null;
