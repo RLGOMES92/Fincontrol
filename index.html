@@ -3077,16 +3077,26 @@ function executarAnaliseFinIA(etapa) {
 }
 
 function enviarChat(msg) {
+  // Vincula a mensagem à sessão que a recebeu. Um callback atrasado nunca
+  // pode ler ou gravar dados depois de bloquear/trocar a conta.
+  const contaDaMensagem = contaAtiva;
+  const chaveDaMensagem = chaveMestraAtual;
+  if (!contaDaMensagem || !chaveDaMensagem) return;
+
   const caixa = document.getElementById('caixa-chat');
   const bUser = document.createElement('div'); bUser.className = 'balao user'; bUser.innerText = msg; caixa.appendChild(bUser); caixa.scrollTop = caixa.scrollHeight;
 
   setTimeout(async () => {
+    if (contaAtiva !== contaDaMensagem || chaveMestraAtual !== chaveDaMensagem) return;
+
     const bIA = document.createElement('div'); bIA.className = 'balao ia';
     const lancamento = parseLancamentoNLP(msg);
     if (lancamento) {
       const anteriores = transacoes.slice();
       transacoes.push({ id: Date.now(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
-      if (!(await salvarTransacoes())) {
+      const salvo = await salvarTransacoes();
+      if (contaAtiva !== contaDaMensagem || chaveMestraAtual !== chaveDaMensagem) return;
+      if (!salvo) {
         transacoes = anteriores;
         atualizarTudo();
         bIA.innerText = 'Não consegui salvar esse lançamento no cofre. Nenhum dado foi confirmado; tente novamente.';
