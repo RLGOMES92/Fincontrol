@@ -1389,13 +1389,13 @@ function validarPacoteBackupCifrado(pacote) {
   }
   return BASES_CONHECIDAS.every(base => chaves.has(base));
 }
-async function restaurarPacoteBackupCifrado(pacote) {
+async function restaurarPacoteBackupCifrado(pacote, sessaoEsperada = { conta: contaAtiva, chave: chaveMestraAtual }) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
 
   // A restauração pode substituir uma conta existente. Vincula a operação
   // à sessão que a iniciou e aborta a transação se houver troca/bloqueio.
-  const contaSessao = contaAtiva;
-  const chaveSessao = chaveMestraAtual;
+  const contaSessao = sessaoEsperada.conta;
+  const chaveSessao = sessaoEsperada.chave;
   const sessaoContinua = () => contaAtiva === contaSessao && chaveMestraAtual === chaveSessao;
 
   const contaExistente = await db.contas.get(pacote.conta.email);
@@ -1479,18 +1479,20 @@ async function exportarBackup() {
 }
 function importarBackup(arquivo) {
   if (!arquivo) return;
+  const sessaoImportacao = { conta: contaAtiva, chave: chaveMestraAtual };
   const leitor = new FileReader();
   leitor.onload = async (e) => {
     try {
       const pacote = JSON.parse(e.target.result);
       if (pacote && pacote.versao === 'fincontrol-3.0') {
-        const restaurado = await restaurarPacoteBackupCifrado(pacote);
+        const restaurado = await restaurarPacoteBackupCifrado(pacote, sessaoImportacao);
         if (!restaurado) return;
         alert(`Backup criptografado da conta "${pacote.conta.nome}" importado! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
         location.reload();
       } else {
         // Compatibilidade com backups antigos do FinControl 2.0 (JSON em texto puro)
         if (!contaAtiva) { alert('Este é um backup antigo (não criptografado) do FinControl 2.0. Desbloqueie ou crie uma conta primeiro, depois importe de novo para protegê-lo com sua senha mestra.'); return; }
+        if (contaAtiva !== sessaoImportacao.conta || chaveMestraAtual !== sessaoImportacao.chave) throw new Error('A sessão mudou durante a leitura do backup.');
         const restaurado = await restaurarBackupLegado(pacote);
         if (!restaurado) return;
         alert('Backup antigo importado e agora protegido com criptografia! A página vai recarregar.');
@@ -1665,6 +1667,7 @@ async function listarBackupsDoDrive() {
 
 async function restaurarBackupDoDrive(idArquivo) {
   const tokenOperacao = tokenAcessoGoogle;
+  const sessaoRestauracao = { conta: contaAtiva, chave: chaveMestraAtual };
   if (!tokenOperacao) { alert('Conecte-se ao Google Drive primeiro.'); return; }
   try {
     if (typeof idArquivo !== 'string' || !idArquivo.trim()) throw new Error('identificador de backup inválido');
@@ -1675,7 +1678,7 @@ async function restaurarBackupDoDrive(idArquivo) {
     const pacote = await resposta.json();
     if (tokenAcessoGoogle !== tokenOperacao) throw new Error('A conexão com o Google Drive mudou durante o download.');
     if (!validarPacoteBackupCifrado(pacote)) throw new Error('backup baixado inválido');
-    const restaurado = await restaurarPacoteBackupCifrado(pacote);
+    const restaurado = await restaurarPacoteBackupCifrado(pacote, sessaoRestauracao);
     if (!restaurado) return;
     alert(`Backup da conta "${finiaEscapar(pacote.conta.nome)}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
     location.reload();
