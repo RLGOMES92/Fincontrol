@@ -3094,6 +3094,12 @@ function finiaCategorias(lancamentos) {
   lancamentos.filter(function(t){return t.tipo==='gasto';}).forEach(function(t){
     const cat=normalizar(t.categoria);
     let indice=Object.prototype.hasOwnProperty.call(categoriaExplicita,cat)?categoriaExplicita[cat]:-1;
+    // A categoria gravada tem prioridade, mesmo quando não é um dos rótulos
+    // canônicos. Só usa a descrição como fallback se a categoria não mapear.
+    if(indice<0 && cat){
+      const regraCategoria=regras.find(function(r){return r.re.test(cat);});
+      indice=regraCategoria?regraCategoria.i:-1;
+    }
     if(indice<0){
       const texto=normalizar(t.desc);
       const regra=regras.find(function(r){return r.re.test(texto);});
@@ -3144,17 +3150,19 @@ function finiaRaioX(b) {
 }
 function finiaVazamentos(b) {
   const lista=b.periodo.filter(function(t){return t.tipo==='gasto';});
-  const textoDe=function(t){return String(t.desc||'')+' '+String(t.categoria||'');};
+  const descricaoDe=function(t){return String(t.desc||'');};
+  const textoDe=function(t){return descricaoDe(t)+' '+String(t.categoria||'');};
+  // "Prime" só identifica assinatura quando aparece na descrição do serviço,
+  // nunca apenas porque a categoria ou outro campo contém essa palavra.
   const ehAssinatura=function(s){return /assinatura|streaming|netflix|spotify|youtube premium|amazon prime|prime video|prime music|prime gaming|disney/i.test(s);};
   const ehTarifa=function(s){return /tarifa|anuidade|manutencao de conta/i.test(s);};
   const ehDelivery=function(s){return /delivery|ifood|rappi|uber eats/i.test(s);};
   const soma=function(arr){return arr.reduce(function(s,t){return s+(Number(t.valor)||0);},0);};
-  // Tarifa/anuidade tem prioridade sobre a palavra genérica "assinatura".
-  // Assim, "Tarifa de assinatura" não é apresentada como streaming/serviço.
-  const assin=lista.filter(function(t){const s=textoDe(t);return ehAssinatura(s)&&!ehTarifa(s);});
+  // Cada lançamento pertence a no máximo um grupo, evitando somar a mesma
+  // cobrança duas vezes no cenário ilustrativo de economia.
+  const assin=lista.filter(function(t){const d=descricaoDe(t),s=textoDe(t);return ehAssinatura(d)&&!ehTarifa(s);});
   const tarifas=lista.filter(function(t){return ehTarifa(textoDe(t));});
-  const delivery=lista.filter(function(t){const s=textoDe(t);return !ehAssinatura(s)&&!ehTarifa(s)&&ehDelivery(s);});
-  const achados=lista.filter(function(t){const s=textoDe(t);return ehAssinatura(s)||ehTarifa(s)||ehDelivery(s);});
+  const delivery=lista.filter(function(t){const d=descricaoDe(t),s=textoDe(t);return !ehAssinatura(d)&&!ehTarifa(s)&&ehDelivery(d);});
   const recorrentes={}; lista.forEach(function(t){const k=String(t.desc||'').toLowerCase().trim();if(k)recorrentes[k]=(recorrentes[k]||0)+1;});
   const repetidos=Object.keys(recorrentes).filter(function(k){return recorrentes[k]>=2;});
   const linhas=[];
