@@ -2051,8 +2051,8 @@ function compararEstrategiasQuitacao() {
   const extra = Math.max(0, Number(document.getElementById('comparador-extra-mensal')?.value) || 0);
   container.innerHTML =
     '<div class="row g-3">' +
-      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-snow2"></i> Bola de Neve</h6>' +
-      '<p class="small text-secondary">Prioriza o menor total de parcelas contratuais restantes.</p>' +
+      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-snow2"></i> Menor compromisso contratual</h6>' +
+      '<p class="small text-secondary">Ordena pelo total de parcelas contratuais restantes; não equivale ao saldo devedor nem à Bola de Neve técnica.</p>' +
       lista(bolaDeNeve, 'bola_de_neve') + '</div></div>' +
       '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-cloud-lightning-rain-fill"></i> Avalanche</h6>' +
       '<p class="small text-secondary">Prioriza a maior taxa mensal conhecida; taxas ausentes ficam no fim.</p>' +
@@ -3181,12 +3181,12 @@ function finiaDividas() {
   const tabela=function(lista){return '<ol>'+lista.map(function(d){return '<li class="mb-2"><strong>'+finiaEscapar(d.nome)+'</strong> — '+finiaMoeda(d.total)+' em parcelas contratuais restantes; '+d.restantes+' parcelas de '+finiaMoeda(d.parcela)+'; juros '+(d.taxaConhecida?d.juros.toFixed(2)+'% a.m.':'não informados')+'.</li>';}).join('')+'</ol>';};
   const saldo=dados.reduce(function(s,d){return s+d.total;},0);
   const semTaxa=dados.some(function(d){return !d.taxaConhecida;});
-  return finiaCard('Bola de Neve x Avalanche',
+  return finiaCard('Organização das dívidas: menor compromisso x maior taxa',
     '<p><strong>Extra mensal informado:</strong> '+finiaMoeda(extra)+'. Direcione esse valor para a dívida prioritária, mantendo as parcelas mínimas das demais.</p>'+
-    '<div class="row g-3"><div class="col-md-6"><h6>Bola de Neve — menor total contratual restante</h6>'+tabela(neve)+'</div><div class="col-md-6"><h6>Avalanche — maior taxa informada</h6>'+tabela(avalanche)+'</div></div>'+
+    '<div class="row g-3"><div class="col-md-6"><h6>Menor compromisso contratual restante</h6>'+tabela(neve)+'</div><div class="col-md-6"><h6>Avalanche — maior taxa informada</h6>'+tabela(avalanche)+'</div></div>'+
     '<p>Parcelas contratuais restantes somadas: <strong>'+finiaMoeda(saldo)+'</strong>.</p>'+
     '<p class="small text-secondary mb-0">Não exibimos prazo de quitação estimado porque o cadastro atual guarda valor original, número de parcelas e taxa opcional, mas não o saldo devedor atualizado nem a composição de amortização. Aplicar juros novamente sobre a soma das parcelas distorceria o resultado. '+(semTaxa?'Uma ou mais taxas não foram informadas; a ordem Avalanche está incompleta e não permite comparar o custo de todas as dívidas.':'Confirme as taxas diretamente nos contratos e no saldo atualizado do credor.')+'</p>')+
-    finiaCard('Próxima ação','<ol><li>Confira no aplicativo de cada credor o saldo para quitação antecipada e o CET.</li><li>Use Avalanche se as taxas estiverem corretas e comparáveis; use Bola de Neve se precisar de uma vitória rápida para manter consistência.</li><li>Antes de renegociar, compare o CET total, tarifas, seguros e valor final pago.</li></ol>');
+    finiaCard('Próxima ação','<ol><li>Confira no aplicativo de cada credor o saldo para quitação antecipada e o CET.</li><li>Considere a maior taxa conhecida (Avalanche) somente quando as taxas forem comparáveis. A ordenação por menor compromisso contratual serve apenas para visualizar valores restantes; não substitui o saldo devedor nem representa a Bola de Neve técnica.</li><li>Antes de renegociar, compare o CET total, tarifas, seguros e valor final pago.</li></ol>');
 }
 function finiaOrcamento(b) {
   const renda=b.renda;
