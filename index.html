@@ -644,10 +644,10 @@ h1,h2,h3,h4,h5,h6, .logo-text{ font-family:'Orbitron', sans-serif; letter-spacin
                     <option value="Outros">Outros</option>
                   </select>
                 </div>
-                <div class="mb-3"><label class="form-label">Valor Total (R$)</label><input type="number" class="form-control" id="d-valor" step="0.01" placeholder="0,00" required></div>
-                <div class="mb-3"><label class="form-label">Total de Parcelas</label><input type="number" class="form-control" id="d-parcelas" placeholder="Ex: 12" required></div>
+                <div class="mb-3"><label class="form-label">Valor Total (R$)</label><input type="number" class="form-control" id="d-valor" min="0.01" step="0.01" placeholder="0,00" required></div>
+                <div class="mb-3"><label class="form-label">Total de Parcelas</label><input type="number" class="form-control" id="d-parcelas" min="1" max="600" step="1" placeholder="Ex: 12" required></div>
                 <div class="mb-3"><label class="form-label">Mês da 1ª Parcela</label><input type="month" class="form-control" id="d-mes-inicio" required></div>
-                <div class="mb-3"><label class="form-label">Taxa de Juros (% ao mês) — opcional</label><input type="number" class="form-control" id="d-taxa-juros" step="0.01" placeholder="Ex: 2.5"></div>
+                <div class="mb-3"><label class="form-label">Taxa de Juros (% ao mês) — opcional</label><input type="number" class="form-control" id="d-taxa-juros" min="0" step="0.01" placeholder="Ex: 2.5"></div>
                 <button type="submit" class="btn btn-primary w-100">Salvar Dívida</button>
               </form>
             </div>
@@ -873,6 +873,28 @@ h1,h2,h3,h4,h5,h6, .logo-text{ font-family:'Orbitron', sans-serif; letter-spacin
           <span class="status-pill"><span class="dot"></span> ONLINE</span>
         </div>
         <div class="card-body">
+
+          <section class="ia-preditiva-card mb-4" id="fincontrol-analista">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+              <div><span class="badge-ia">FINCONTROL IA · ANALISTA PESSOAL</span><h4 class="mt-2 mb-1">Seu dinheiro, sem julgamento. Só números.</h4><p class="text-secondary mb-0">Análise baseada nos lançamentos e dívidas desta conta, sem enviar seus dados financeiros para outro serviço.</p></div>
+              <span class="status-pill"><span class="dot"></span> ANÁLISE LOCAL</span>
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-4"><label class="form-label" for="finia-gatilho">Meu maior gatilho de gasto (opcional)</label><input class="form-control" id="finia-gatilho" maxlength="120" placeholder="Ex.: delivery quando estou cansado"></div>
+              <div class="col-md-4"><label class="form-label" for="finia-extra">Extra mensal para quitar dívidas (R$)</label><input class="form-control" id="finia-extra" type="number" min="0" step="0.01" placeholder="0,00"></div>
+              <div class="col-md-4"><label class="form-label" for="finia-hora">Valor da sua hora (R$) · opcional</label><input class="form-control" id="finia-hora" type="number" min="0" step="0.01" placeholder="Usar valor já cadastrado"></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <button class="btn btn-primary" onclick="executarAnaliseFinIA('completo')"><i class="bi bi-stars"></i> Análise completa</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('raio_x')">1. Raio-X</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('vazamentos')">2. Vazamentos</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('dividas')">3. Dívidas</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('orcamento')">4. Orçamento</button>
+              <button class="btn btn-secondary btn-sm" onclick="executarAnaliseFinIA('investimentos')">5. Investimentos</button>
+            </div>
+            <div id="finia-resultado" aria-live="polite"><div class="text-secondary small">Selecione uma análise para gerar seu relatório. Quanto mais lançamentos e taxas cadastrados, mais precisa será a leitura.</div></div>
+            <div class="small text-secondary mt-3"><i class="bi bi-shield-lock"></i> Privacidade: cálculo feito no navegador com os dados já cadastrados. Estimativas não substituem taxas e saldos atualizados dos credores.</div>
+          </section>
           <div class="chat-box" id="caixa-chat">
             <div class="balao ia">🤖 FinControl 2.0 no ar.
 
@@ -1047,6 +1069,9 @@ db.version(1).stores({
 
 let chaveMestraAtual = null;  // CryptoKey em memória — nunca persistida
 let contaAtiva = null;        // e-mail da conta atualmente desbloqueada
+let autenticacaoEmAndamento = false; // impede submits concorrentes de criação/desbloqueio
+let tentativasDesbloqueioFalhas = 0;
+let bloqueioDesbloqueioAte = 0;
 
 function bufferParaBase64(buffer) { return btoa(String.fromCharCode(...new Uint8Array(buffer))); }
 function base64ParaBuffer(base64) { return Uint8Array.from(atob(base64), c => c.charCodeAt(0)); }
@@ -1060,40 +1085,110 @@ async function derivarChave(senha, saltBytes) {
     material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
   );
 }
-async function criptografarValor(valor) {
+async function criptografarValor(valor, chave = chaveMestraAtual) {
+  if (!chave) throw new Error('Cofre bloqueado durante a criptografia.');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const dados = new TextEncoder().encode(JSON.stringify(valor));
-  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveMestraAtual, dados);
+  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chave, dados);
   return { iv: bufferParaBase64(iv), dados: bufferParaBase64(cifrado) };
 }
-async function descriptografarValor(registro) {
+async function descriptografarValor(registro, chave = chaveMestraAtual) {
+  if (!chave) throw new Error('Cofre bloqueado durante a descriptografia.');
   const iv = base64ParaBuffer(registro.iv);
   const dadosCifrados = base64ParaBuffer(registro.dados);
-  const decifrado = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, chaveMestraAtual, dadosCifrados);
+  const decifrado = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, chave, dadosCifrados);
   return JSON.parse(new TextDecoder().decode(decifrado));
 }
 
 /* Gravação/leitura assíncronas — usadas em todo o app no lugar do antigo localStorage.
    Continuam com os mesmos nomes (salvar/carregar) para não exigir reescrever
    cada módulo (transações, dívidas, potes, reserva, fundos...). */
+// Serializa gravações da mesma chave para impedir que uma operação antiga,
+// concluída mais tarde, sobrescreva uma edição mais recente.
+const filasGravacaoCofre = new Map();
+
 async function salvar(base, valor) {
   if (!chaveMestraAtual || !contaAtiva) return false;
-  try {
-    const registro = await criptografarValor(valor);
-    await db.cofre.put({ conta: contaAtiva, chave: base, ...registro });
+
+  // Captura a identidade e a chave desta operação antes de entrar na fila.
+  // Se o usuário trocar de conta enquanto ela aguarda, a gravação continua
+  // vinculada à conta original, nunca à conta que estiver ativa depois.
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const valorOperacao = JSON.stringify(valor);
+  if (valorOperacao === undefined) return false;
+
+  const idFila = emailOperacao; // serializa todas as gravações da conta, inclusive lotes atômicos
+  const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
+  const tarefa = anterior.catch(() => {}).then(async () => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const dados = new TextEncoder().encode(valorOperacao);
+    const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveOperacao, dados);
+    await db.cofre.put({
+      conta: emailOperacao,
+      chave: base,
+      iv: bufferParaBase64(iv),
+      dados: bufferParaBase64(cifrado)
+    });
     return true;
+  });
+
+  filasGravacaoCofre.set(idFila, tarefa);
+  try {
+    return await tarefa;
   } catch (erro) {
     console.error('Erro ao salvar no cofre criptografado:', erro);
-    avisarErroArmazenamento();
+    if (contaAtiva === emailOperacao) avisarErroArmazenamento();
     return false;
+  } finally {
+    if (filasGravacaoCofre.get(idFila) === tarefa) filasGravacaoCofre.delete(idFila);
   }
 }
+async function salvarLote(registros) {
+  if (!chaveMestraAtual || !contaAtiva || !Array.isArray(registros) || !registros.length) return false;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const idFila = emailOperacao;
+  const anterior = filasGravacaoCofre.get(idFila) || Promise.resolve();
+  const tarefa = anterior.catch(() => {}).then(async () => {
+    const valores = registros.map(r => {
+      if (!r || typeof r.base !== 'string' || !r.base || r.valor === undefined) throw new Error('Registro inválido para gravação em lote.');
+      const json = JSON.stringify(r.valor);
+      if (json === undefined) throw new Error('Registro não serializável.');
+      return { base: r.base, json };
+    });
+    const chaves = valores.map(v => v.base);
+    if (new Set(chaves).size !== chaves.length) throw new Error('O lote contém chaves duplicadas.');
+    const cifrados = [];
+    for (const item of valores) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const dados = new TextEncoder().encode(item.json);
+      const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chaveOperacao, dados);
+      cifrados.push({ conta: emailOperacao, chave: item.base, iv: bufferParaBase64(iv), dados: bufferParaBase64(cifrado) });
+    }
+    await db.transaction('rw', db.cofre, async () => { await db.cofre.bulkPut(cifrados); });
+    return true;
+  });
+  filasGravacaoCofre.set(idFila, tarefa);
+  try { return await tarefa; }
+  catch (erro) {
+    console.error('Erro ao salvar lote no cofre criptografado:', erro);
+    if (contaAtiva === emailOperacao) avisarErroArmazenamento();
+    return false;
+  } finally {
+    if (filasGravacaoCofre.get(idFila) === tarefa) filasGravacaoCofre.delete(idFila);
+  }
+}
+
 async function carregar(base, valorPadrao) {
   if (!chaveMestraAtual || !contaAtiva) return valorPadrao;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
   try {
-    const registro = await db.cofre.get([contaAtiva, base]);
-    if (!registro) return valorPadrao;
-    return await descriptografarValor(registro);
+    const registro = await db.cofre.get([emailOperacao, base]);
+    if (!registro || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) return valorPadrao;
+    const valor = await descriptografarValor(registro, chaveOperacao);
+    return contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao ? valor : valorPadrao;
   } catch (erro) {
     console.error(`Falha ao decifrar "${base}" (dado corrompido ou chave incorreta), usando valor padrão.`, erro);
     return valorPadrao;
@@ -1105,21 +1200,66 @@ function avisarErroArmazenamento() {
 
 /* Recarrega todo o estado em memória a partir da conta desbloqueada —
    chamado sempre após desbloquear, criar conta ou trocar de conta. */
-async function carregarTudoDoBanco() {
-  transacoes    = await carregar('transacoes', []);
-  dividas       = await carregar('dividas', []);
-  cofreTotal    = await carregar('cofre_total', 0);
-  valorHora     = await carregar('valor_hora', 0);
-  potes         = await carregar('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 });
-  reserva       = await carregar('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 });
-  fundos        = await carregar('fundos', []);
-  checkinUltimo = await carregar('checkin_ultimo', null);
-  chavesImportadas = await carregar('chaves_importadas', []);
+async function carregarEstrito(base, valorPadrao, emailOperacao, chaveOperacao) {
+  const email = emailOperacao || contaAtiva;
+  const chave = chaveOperacao || chaveMestraAtual;
+  if (!chave || !email || contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A conta foi bloqueada ou trocada durante a leitura.');
+  const registro = await db.cofre.get([email, base]);
+  if (contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A sessão mudou durante a leitura.');
+  if (!registro) return valorPadrao;
+  const valor = await descriptografarValor(registro, chave);
+  if (contaAtiva !== email || chaveMestraAtual !== chave) throw new Error('A sessão mudou durante a descriptografia.');
+  return valor;
+}
 
-  inicializarPotesForm();
-  inicializarReservaForm();
-  atualizarTudo();
-  atualizarBadgeCheckin();
+async function carregarTudoDoBanco() {
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  if (!emailOperacao || !chaveOperacao) return false;
+  try {
+    const dados = {
+      transacoes: await carregarEstrito('transacoes', [], emailOperacao, chaveOperacao),
+      dividas: await carregarEstrito('dividas', [], emailOperacao, chaveOperacao),
+      cofreTotal: await carregarEstrito('cofre_total', 0, emailOperacao, chaveOperacao),
+      valorHora: await carregarEstrito('valor_hora', 0, emailOperacao, chaveOperacao),
+      potes: await carregarEstrito('potes', { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 }, emailOperacao, chaveOperacao),
+      reserva: await carregarEstrito('reserva', { total: 0, metaMeses: 6, custoFixoMensal: 0 }, emailOperacao, chaveOperacao),
+      fundos: await carregarEstrito('fundos', [], emailOperacao, chaveOperacao),
+      checkinUltimo: await carregarEstrito('checkin_ultimo', null, emailOperacao, chaveOperacao),
+      chavesImportadas: await carregarEstrito('chaves_importadas', [], emailOperacao, chaveOperacao)
+    };
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou antes de publicar os dados carregados.');
+
+    transacoes = dados.transacoes;
+    dividas = dados.dividas;
+    cofreTotal = dados.cofreTotal;
+    valorHora = dados.valorHora;
+    potes = dados.potes;
+    reserva = dados.reserva;
+    fundos = dados.fundos;
+    checkinUltimo = dados.checkinUltimo;
+    chavesImportadas = dados.chavesImportadas;
+
+    inicializarPotesForm();
+    inicializarReservaForm();
+    atualizarTudo();
+    atualizarBadgeCheckin();
+    return true;
+  } catch (erro) {
+    console.error('Falha ao validar os dados da conta; nenhum estado parcial foi exibido:', erro);
+    if (contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao) {
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      transacoes = []; dividas = []; fundos = [];
+      potes = { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 };
+      reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
+      cofreTotal = 0; valorHora = 0; checkinUltimo = null; chavesImportadas = [];
+      document.getElementById('tela-bloqueio').style.display = 'flex';
+      await mostrarSelecaoContas();
+      mostrarErroBloqueio('Não foi possível validar todos os dados desta conta. Seus registros foram preservados; não tente recriar a conta nem importar outro backup. Verifique o armazenamento e tente desbloquear novamente.');
+    }
+    return false;
+  }
 }
 
 function formatarMoeda(valor, comCentavos = false) {
@@ -1127,6 +1267,36 @@ function formatarMoeda(valor, comCentavos = false) {
   const v = valor || 0;
   if (comCentavos) return 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+}
+
+function gerarIdUnico() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + '-' + Math.floor(Math.random() * 1e9).toString(36);
+}
+function validarDataISO(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str || '');
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(y, mo, 0).getDate();
+}
+function validarMesISO(str) {
+  const m = /^(\d{4})-(\d{2})$/.exec(str || '');
+  return !!m && Number(m[2]) >= 1 && Number(m[2]) <= 12;
+}
+function parseLinhaCSV(linha, delimitador) {
+  const campos = [];
+  let atual = '', entreAspas = false;
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i];
+    if (c === '"') {
+      if (entreAspas && linha[i + 1] === '"') { atual += '"'; i++; }
+      else entreAspas = !entreAspas;
+    } else if (c === delimitador && !entreAspas) { campos.push(atual.trim()); atual = ''; }
+    else atual += c;
+  }
+  campos.push(atual.trim());
+  return campos;
 }
 
 const NOMES_MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
@@ -1204,6 +1374,8 @@ function alternarPrivacidade() {
   localStorage.setItem('f_privacidade', privacidadeAtiva);
   aplicarPrivacidadeSalva();
   atualizarTudo(); atualizarPotesUI(); atualizarReservaUI(); atualizarFundosUI();
+  const relatorio = document.getElementById('finia-resultado');
+  if (relatorio) relatorio.innerHTML = '<div class="text-secondary small">Relatório fechado ao alterar o modo privacidade. Gere novamente a análise para exibi-la com os valores protegidos.</div>';
 }
 
 /* ==================================================================
@@ -1213,32 +1385,165 @@ function alternarPrivacidade() {
    AES-256-GCM) mais os metadados não sensíveis da conta (email, nome,
    salt). É seguro guardar esse arquivo em qualquer lugar — Google Drive,
    pendrive, e-mail — porque sem a senha mestra ele é ilegível. */
+
+/* Valida integralmente um backup cifrado antes de qualquer escrita.
+   A chave composta [conta+chave] exige que todos os registros pertençam
+   exatamente à conta declarada no pacote. */
+function validarCampoBase64Backup(valor, bytesMinimos = 1) {
+  if (typeof valor !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(valor)) return false;
+  try { return atob(valor).length >= bytesMinimos; } catch (_) { return false; }
+}
+function validarPacoteBackupCifrado(pacote) {
+  if (!pacote || typeof pacote !== 'object' || Array.isArray(pacote) ||
+      pacote.versao !== 'fincontrol-3.0' ||
+      !pacote.conta || typeof pacote.conta !== 'object' ||
+      typeof pacote.conta.email !== 'string' || !pacote.conta.email.trim() ||
+      typeof pacote.conta.nome !== 'string' || !pacote.conta.nome.trim() ||
+      !validarCampoBase64Backup(pacote.conta.salt, 16) ||
+      !pacote.conta.verificacao || !validarCampoBase64Backup(pacote.conta.verificacao.iv, 12) ||
+      !validarCampoBase64Backup(pacote.conta.verificacao.dados, 1) ||
+      !Array.isArray(pacote.dados) ||
+      pacote.dados.length !== BASES_CONHECIDAS.length) return false;
+
+  // Um backup precisa conter exatamente as bases que o aplicativo conhece.
+  // Isso impede restaurar pacotes truncados ou com chaves estranhas que
+  // poderiam deixar a conta incompleta ou impossível de carregar.
+  const chaves = new Set();
+  for (const registro of pacote.dados) {
+    if (!registro || typeof registro !== 'object' ||
+        registro.conta !== pacote.conta.email ||
+        typeof registro.chave !== 'string' ||
+        !BASES_CONHECIDAS.includes(registro.chave) ||
+        !validarCampoBase64Backup(registro.iv, 12) ||
+        !validarCampoBase64Backup(registro.dados, 1) ||
+        chaves.has(registro.chave)) return false;
+    chaves.add(registro.chave);
+  }
+  return BASES_CONHECIDAS.every(base => chaves.has(base));
+}
+async function restaurarPacoteBackupCifrado(pacote, sessaoEsperada = { conta: contaAtiva, chave: chaveMestraAtual }) {
+  if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
+  // Prova que a senha atual decifra o backup ANTES de substituir qualquer dado.
+  let chaveBackup = chaveSessao;
+  try { await descriptografarValor(pacote.conta.verificacao, chaveSessao); }
+  catch (_) {
+    const senhaBackup = prompt('Este backup foi criado com outra senha mestra. Digite a senha mestra do backup para validá-lo (ou cancele para abortar sem alterar nada):');
+    if (senhaBackup === null) throw new Error('Restauração cancelada. Nenhum dado foi substituído.');
+    const saltBackup = base64ParaBuffer(pacote.conta.salt);
+    chaveBackup = await derivarChave(senhaBackup, saltBackup);
+    await descriptografarValor(pacote.conta.verificacao, chaveBackup);
+  }
+
+  // A restauração pode substituir uma conta existente. Vincula a operação
+  // à sessão que a iniciou e aborta a transação se houver troca/bloqueio.
+  const contaSessao = sessaoEsperada.conta;
+  const chaveSessao = sessaoEsperada.chave;
+  const sessaoContinua = () => contaAtiva === contaSessao && chaveMestraAtual === chaveSessao;
+
+  const contaExistente = await db.contas.get(pacote.conta.email);
+  if (!sessaoContinua()) throw new Error('A sessão mudou durante a preparação da restauração.');
+  if (contaExistente && !confirm(
+    'Já existe uma conta com este e-mail neste navegador. Restaurar este backup substituirá TODOS os dados atuais dessa conta e também os dados de acesso. Depois, será necessário usar a senha mestra do backup. Deseja continuar?'
+  )) return false;
+  if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+
+  // Substitui somente o cofre da conta restaurada. A exclusão e a gravação
+  // são atômicas: qualquer troca de sessão ou falha aborta toda a transação.
+  await db.transaction('rw', db.contas, db.cofre, async () => {
+    if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+    await db.cofre.where('conta').equals(pacote.conta.email).delete();
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
+    await db.contas.put(pacote.conta);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
+    if (pacote.dados.length) await db.cofre.bulkPut(pacote.dados);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração.');
+  });
+  return true;
+}
+async function restaurarBackupLegado(pacote) {
+  if (!contaAtiva || !chaveMestraAtual || !pacote ||
+      typeof pacote !== 'object' || Array.isArray(pacote)) {
+    throw new Error('Backup antigo inválido ou conta bloqueada.');
+  }
+
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  if (!confirm(
+    'Este backup antigo não é criptografado. Restaurá-lo substituirá TODOS os dados atuais da conta "' +
+    emailOperacao + '". A operação não pode ser desfeita. Deseja continuar?'
+  )) return false;
+  if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) {
+    throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+  }
+  const chaves = Object.keys(pacote);
+  if (!chaves.length || chaves.some(base =>
+      !BASES_CONHECIDAS.includes(base) ||
+      pacote[base] === null || pacote[base] === undefined)) {
+    throw new Error('Backup antigo contém campos inválidos ou não reconhecidos.');
+  }
+
+  // Cifra tudo antes de tocar no cofre; falha de cifra mantém os dados atuais.
+  const registros = [];
+  for (const base of chaves) {
+    const cifrado = await criptografarValor(pacote[base], chaveOperacao);
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a restauração. Nenhum dado foi substituído.');
+    registros.push({ conta: emailOperacao, chave: base, ...cifrado });
+  }
+
+  // Restauração integral e atômica, sem afetar nenhuma outra conta.
+  const sessaoContinua = () => contaAtiva === emailOperacao && chaveMestraAtual === chaveOperacao;
+  if (!sessaoContinua()) throw new Error('A sessão mudou antes da restauração. Nenhum dado foi substituído.');
+  await db.transaction('rw', db.cofre, async () => {
+    if (!sessaoContinua()) throw new Error('A sessão mudou antes da gravação. Nenhum dado foi substituído.');
+    await db.cofre.where('conta').equals(emailOperacao).delete();
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração. A transação foi cancelada.');
+    if (registros.length) await db.cofre.bulkPut(registros);
+    if (!sessaoContinua()) throw new Error('A sessão mudou durante a restauração. A transação foi cancelada.');
+  });
+  return true;
+}
+
 async function exportarBackup() {
-  if (!contaAtiva) { alert('Desbloqueie uma conta antes de exportar.'); return; }
-  const conta = await db.contas.get(contaAtiva);
-  const linhas = await db.cofre.where('conta').equals(contaAtiva).toArray();
-  const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
-  const blob = new Blob([JSON.stringify(pacote)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `fincontrol-backup-cifrado-${contaAtiva}-${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  if (!contaAtiva || !chaveMestraAtual) { alert('Desbloqueie uma conta antes de exportar.'); return; }
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  try {
+    const conta = await db.contas.get(emailOperacao);
+    if (!conta || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
+    const linhas = await db.cofre.where('conta').equals(emailOperacao).toArray();
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) throw new Error('A sessão mudou durante a exportação.');
+    if (linhas.length !== BASES_CONHECIDAS.length || !BASES_CONHECIDAS.every(base => linhas.some(linha => linha.chave === base))) {
+      throw new Error('O cofre não contém todos os registros esperados; backup não exportado.');
+    }
+    const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
+    const blob = new Blob([JSON.stringify(pacote)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `fincontrol-backup-cifrado-${emailOperacao}-${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  } catch (erro) {
+    console.error('Falha ao exportar backup:', erro);
+    alert('Não foi possível exportar o backup. A sessão pode ter sido bloqueada ou alterada; tente novamente.');
+  }
 }
 function importarBackup(arquivo) {
   if (!arquivo) return;
+  const sessaoImportacao = { conta: contaAtiva, chave: chaveMestraAtual };
   const leitor = new FileReader();
   leitor.onload = async (e) => {
     try {
       const pacote = JSON.parse(e.target.result);
-      if (pacote.versao === 'fincontrol-3.0' && pacote.conta && pacote.dados) {
-        await db.contas.put(pacote.conta);
-        await db.cofre.bulkPut(pacote.dados);
+      if (pacote && pacote.versao === 'fincontrol-3.0') {
+        const restaurado = await restaurarPacoteBackupCifrado(pacote, sessaoImportacao);
+        if (!restaurado) return;
         alert(`Backup criptografado da conta "${pacote.conta.nome}" importado! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
         location.reload();
       } else {
         // Compatibilidade com backups antigos do FinControl 2.0 (JSON em texto puro)
         if (!contaAtiva) { alert('Este é um backup antigo (não criptografado) do FinControl 2.0. Desbloqueie ou crie uma conta primeiro, depois importe de novo para protegê-lo com sua senha mestra.'); return; }
-        for (const base of Object.keys(pacote)) { if (pacote[base] !== null && pacote[base] !== undefined) await salvar(base, pacote[base]); }
+        if (contaAtiva !== sessaoImportacao.conta || chaveMestraAtual !== sessaoImportacao.chave) throw new Error('A sessão mudou durante a leitura do backup.');
+        const restaurado = await restaurarBackupLegado(pacote);
+        if (!restaurado) return;
         alert('Backup antigo importado e agora protegido com criptografia! A página vai recarregar.');
         location.reload();
       }
@@ -1314,6 +1619,7 @@ const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 let tokenClientGoogle = null;
 let tokenAcessoGoogle = null;
+let sessaoSolicitacaoGoogle = null;
 
 function googleConfigurado() { return GOOGLE_CLIENT_ID && !GOOGLE_CLIENT_ID.includes('SEU_CLIENT_ID_AQUI'); }
 
@@ -1329,6 +1635,8 @@ function conectarGoogleDrive() {
       client_id: GOOGLE_CLIENT_ID,
       scope: GOOGLE_DRIVE_SCOPE,
       callback: (resposta) => {
+        const sessao = sessaoSolicitacaoGoogle;
+        if (!sessao || contaAtiva !== sessao.conta || chaveMestraAtual !== sessao.chave) return;
         if (resposta.error) { alert('Não foi possível conectar ao Google Drive: ' + resposta.error); return; }
         tokenAcessoGoogle = resposta.access_token;
         document.getElementById('btn-drive-conectar').innerHTML = '<i class="bi bi-check-circle-fill" style="color:var(--green);"></i> Conectado ao Drive';
@@ -1337,72 +1645,99 @@ function conectarGoogleDrive() {
       }
     });
   }
+  sessaoSolicitacaoGoogle = { conta: contaAtiva, chave: chaveMestraAtual };
   tokenClientGoogle.requestAccessToken();
 }
 
 async function enviarBackupParaDrive() {
-  if (!tokenAcessoGoogle) { alert('Conecte-se ao Google Drive primeiro.'); return; }
-  const conta = await db.contas.get(contaAtiva);
-  const linhas = await db.cofre.where('conta').equals(contaAtiva).toArray();
-  const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
-  const nomeArquivo = `fincontrol-backup-${contaAtiva}-${new Date().toISOString().split('T')[0]}.json`;
-
-  const metadados = { name: nomeArquivo, mimeType: 'application/json' };
-  const corpoMultipart =
-    `--fincontrol_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadados)}\r\n` +
-    `--fincontrol_boundary\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(pacote)}\r\n--fincontrol_boundary--`;
+  if (!tokenAcessoGoogle || !contaAtiva || !chaveMestraAtual) { alert('Desbloqueie sua conta e conecte-se ao Google Drive primeiro.'); return; }
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
+  const tokenOperacao = tokenAcessoGoogle;
 
   try {
+    const conta = await db.contas.get(emailOperacao);
+    if (!conta || contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao || tokenAcessoGoogle !== tokenOperacao) {
+      throw new Error('A sessão mudou durante a preparação do backup.');
+    }
+    const linhas = await db.cofre.where('conta').equals(emailOperacao).toArray();
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao || tokenAcessoGoogle !== tokenOperacao) {
+      throw new Error('A sessão mudou durante a preparação do backup.');
+    }
+    if (linhas.length !== BASES_CONHECIDAS.length || !BASES_CONHECIDAS.every(base => linhas.some(linha => linha.chave === base))) {
+      throw new Error('O cofre não contém todos os registros esperados; backup não enviado.');
+    }
+    const pacote = { versao: 'fincontrol-3.0', conta, dados: linhas };
+    if (!validarPacoteBackupCifrado(pacote)) throw new Error('O pacote de backup não passou na validação.');
+    const nomeArquivo = `fincontrol-backup-${emailOperacao}-${new Date().toISOString().split('T')[0]}.json`;
+
+    const metadados = { name: nomeArquivo, mimeType: 'application/json' };
+    const corpoMultipart =
+      `--fincontrol_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadados)}\r\n` +
+      `--fincontrol_boundary\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(pacote)}\r\n--fincontrol_boundary--`;
+
     const resposta = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}`, 'Content-Type': 'multipart/related; boundary=fincontrol_boundary' },
+      headers: { 'Authorization': `Bearer ${tokenOperacao}`, 'Content-Type': 'multipart/related; boundary=fincontrol_boundary' },
       body: corpoMultipart
     });
-    if (!resposta.ok) throw new Error(await resposta.text());
-    exibirAlertaRobo('Backup enviado', 'Seu backup cifrado foi salvo com sucesso no seu Google Drive.', 'atencao');
+    if (!resposta.ok) throw new Error('O Google Drive recusou o backup: ' + await resposta.text());
+    exibirAlertaRobo('Backup enviado', 'Seu backup cifrado da conta ' + emailOperacao + ' foi salvo no Google Drive.', 'atencao');
   } catch (erro) {
     console.error('Erro ao enviar backup ao Drive:', erro);
-    alert('Não foi possível enviar o backup ao Google Drive. Tente novamente.');
+    alert('Não foi possível enviar o backup ao Google Drive. Confira a conexão e tente novamente.');
   }
 }
 
 async function listarBackupsDoDrive() {
-  if (!tokenAcessoGoogle) { alert('Conecte-se ao Google Drive primeiro.'); return; }
+  const tokenOperacao = tokenAcessoGoogle;
+  if (!tokenOperacao) { alert('Conecte-se ao Google Drive primeiro.'); return; }
   const modal = new bootstrap.Modal(document.getElementById('modalDriveBackups'));
-  document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-secondary mb-0">Carregando...</p>';
+  const lista = document.getElementById('lista-drive-backups');
+  lista.innerHTML = '<p class="text-center text-secondary mb-0">Carregando...</p>';
   modal.show();
   try {
     const resposta = await fetch(`https://www.googleapis.com/drive/v3/files?q=name contains 'fincontrol-backup'&fields=files(id,name,createdTime)&orderBy=createdTime desc`, {
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
+      headers: { 'Authorization': `Bearer ${tokenOperacao}` }
     });
+    if (!resposta.ok) throw new Error('falha ao listar backups do Drive');
     const dados = await resposta.json();
-    const arquivos = dados.files || [];
-    if (arquivos.length === 0) { document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-secondary mb-0">Nenhum backup encontrado no Drive ainda.</p>'; return; }
-    document.getElementById('lista-drive-backups').innerHTML = arquivos.map(a => `
+    if (tokenAcessoGoogle !== tokenOperacao) throw new Error('A conexão com o Google Drive mudou durante a consulta.');
+    if (!dados || !Array.isArray(dados.files)) throw new Error('resposta inválida do Google Drive');
+    const arquivos = dados.files.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string');
+    if (arquivos.length === 0) { lista.innerHTML = '<p class="text-center text-secondary mb-0">Nenhum backup encontrado no Drive ainda.</p>'; return; }
+    lista.innerHTML = arquivos.map(a => `
       <div class="drive-backup-item">
-        <div><div class="nome">${a.name}</div><div class="data">${new Date(a.createdTime).toLocaleString('pt-BR')}</div></div>
-        <button class="btn btn-sm btn-primary" onclick="restaurarBackupDoDrive('${a.id}')"><i class="bi bi-cloud-download-fill"></i> Restaurar</button>
+        <div><div class="nome">${finiaEscapar(a.name)}</div><div class="data">${a.createdTime ? new Date(a.createdTime).toLocaleString('pt-BR') : 'Data indisponível'}</div></div>
+        <button class="btn btn-sm btn-primary" data-restaurar-backup="${finiaEscapar(a.id)}"><i class="bi bi-cloud-download-fill"></i> Restaurar</button>
       </div>`).join('');
+    document.querySelectorAll('[data-restaurar-backup]').forEach(btn => btn.addEventListener('click', () => restaurarBackupDoDrive(btn.dataset.restaurarBackup)));
   } catch (erro) {
     console.error('Erro ao listar backups do Drive:', erro);
-    document.getElementById('lista-drive-backups').innerHTML = '<p class="text-center text-danger mb-0">Erro ao acessar o Google Drive.</p>';
+    if (tokenAcessoGoogle === tokenOperacao) lista.innerHTML = '<p class="text-center text-danger mb-0">Erro ao acessar o Google Drive. Verifique a conexão e tente novamente.</p>';
   }
 }
 
 async function restaurarBackupDoDrive(idArquivo) {
+  const tokenOperacao = tokenAcessoGoogle;
+  const sessaoRestauracao = { conta: contaAtiva, chave: chaveMestraAtual };
+  if (!tokenOperacao) { alert('Conecte-se ao Google Drive primeiro.'); return; }
   try {
-    const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${idArquivo}?alt=media`, {
-      headers: { 'Authorization': `Bearer ${tokenAcessoGoogle}` }
+    if (typeof idArquivo !== 'string' || !idArquivo.trim()) throw new Error('identificador de backup inválido');
+    const resposta = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(idArquivo)}?alt=media`, {
+      headers: { 'Authorization': `Bearer ${tokenOperacao}` }
     });
+    if (!resposta.ok) throw new Error('falha ao baixar backup do Drive');
     const pacote = await resposta.json();
-    if (pacote.versao !== 'fincontrol-3.0' || !pacote.conta || !pacote.dados) throw new Error('formato inválido');
-    await db.contas.put(pacote.conta);
-    await db.cofre.bulkPut(pacote.dados);
-    alert(`Backup da conta "${pacote.conta.nome}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
+    if (tokenAcessoGoogle !== tokenOperacao) throw new Error('A conexão com o Google Drive mudou durante o download.');
+    if (!validarPacoteBackupCifrado(pacote)) throw new Error('backup baixado inválido');
+    const restaurado = await restaurarPacoteBackupCifrado(pacote, sessaoRestauracao);
+    if (!restaurado) return;
+    alert(`Backup da conta "${finiaEscapar(pacote.conta.nome)}" restaurado do Drive! A página vai recarregar — desbloqueie com a senha mestra dessa conta.`);
     location.reload();
   } catch (erro) {
     console.error('Erro ao restaurar backup do Drive:', erro);
-    alert('Não foi possível restaurar este backup.');
+    alert('Não foi possível restaurar este backup. Verifique a conexão e a validade do arquivo.');
   }
 }
 
@@ -1412,11 +1747,18 @@ async function restaurarBackupDoDrive(idArquivo) {
 document.getElementById('form-transacao').addEventListener('submit', (e) => {
   e.preventDefault();
   const novaTransacao = {
-    id: Date.now(), tipo: document.getElementById('t-tipo').value, valor: parseFloat(document.getElementById('t-valor').value),
-    categoria: document.getElementById('t-categoria').value, data: document.getElementById('t-data').value, desc: document.getElementById('t-desc').value
+    id: gerarIdUnico(), tipo: document.getElementById('t-tipo').value, valor: parseFloat(document.getElementById('t-valor').value),
+    categoria: document.getElementById('t-categoria').value, data: document.getElementById('t-data').value, desc: (document.getElementById('t-desc').value || '').trim()
   };
-  const finalizarLancamento = () => {
-    transacoes.push(novaTransacao); salvarTransacoes();
+  if (!Number.isFinite(novaTransacao.valor) || novaTransacao.valor <= 0 || novaTransacao.valor > 1e9 || !validarDataISO(novaTransacao.data) || !['Salário','Alimentação','Moradia','Transporte','Lazer','Outros'].includes(novaTransacao.categoria) || novaTransacao.desc.length > 200) { alert('Informe um valor maior que zero (até 1 bilhão), uma data válida e uma descrição de até 200 caracteres.'); return; }
+  const finalizarLancamento = async () => {
+    const anteriores = transacoes.slice();
+    transacoes.push(novaTransacao);
+    if (!(await salvar('transacoes', transacoes))) {
+      transacoes = anteriores;
+      atualizarTudo();
+      return;
+    }
     document.getElementById('form-transacao').reset();
     document.getElementById('t-data').valueAsDate = new Date();
     atualizarTudo();
@@ -1428,14 +1770,19 @@ document.getElementById('form-transacao').addEventListener('submit', (e) => {
   } else { finalizarLancamento(); }
 });
 
-function deletarTransacao(id){ transacoes = transacoes.filter(t => t.id !== id); salvarTransacoes(); atualizarTudo(); }
-function salvarTransacoes(){ salvar('transacoes', transacoes); }
+async function deletarTransacao(id){
+  const anteriores = transacoes.slice();
+  transacoes = transacoes.filter(t => t.id !== id);
+  if (!(await salvar('transacoes', transacoes))) transacoes = anteriores;
+  atualizarTudo();
+}
+async function salvarTransacoes(){ return salvar('transacoes', transacoes); }
 function calcularSaldoAtual() { let g=0,s=0; transacoes.forEach(t => t.tipo==='ganho' ? g+=t.valor : s+=t.valor); return g-s; }
 function calcularRendaMediaMensal() {
-  const ganhos = transacoes.filter(t => t.tipo === 'ganho');
+  const inicio = new Date(); inicio.setDate(inicio.getDate() - 89); inicio.setHours(0,0,0,0);
+  const ganhos = transacoes.filter(t => t.tipo === 'ganho' && /^\d{4}-\d{2}-\d{2}$/.test(t.data || '') && new Date(t.data + 'T00:00:00') >= inicio);
   if (ganhos.length === 0) return potes.renda || 0;
-  const meses = new Set(ganhos.map(t => t.data.slice(0, 7)));
-  return ganhos.reduce((s, t) => s + t.valor, 0) / Math.max(meses.size, 1);
+  return ganhos.reduce((s, t) => s + t.valor, 0) / (90 / 30.4375);
 }
 function ehCompraDeAltoValor(valor) {
   const renda = calcularRendaMediaMensal(); const saldo = calcularSaldoAtual();
@@ -1528,17 +1875,48 @@ function renderizarScoreSaude() {
    ================================================================== */
 document.getElementById('form-divida').addEventListener('submit', (e) => {
   e.preventDefault();
-  const total = parseFloat(document.getElementById('d-valor').value);
-  const parcelas = parseInt(document.getElementById('d-parcelas').value);
-  const valorParcela = total / parcelas;
-  const nome = document.getElementById('d-nome').value;
+  const total = Number(document.getElementById('d-valor').value);
+  const parcelas = Number(document.getElementById('d-parcelas').value);
+  const nome = document.getElementById('d-nome').value.trim();
   const categoria = document.getElementById('d-categoria').value;
   const mesInicio = document.getElementById('d-mes-inicio').value || chaveMesAtual();
-  const taxaJuros = parseFloat(document.getElementById('d-taxa-juros').value) || 0;
+  const taxaJurosCampo = document.getElementById('d-taxa-juros').value.trim();
+  const taxaJurosInformada = taxaJurosCampo !== '';
+  const taxaJuros = taxaJurosInformada ? Number(taxaJurosCampo) : null;
 
-  const finalizarDivida = () => {
-    dividas.push({ id: Date.now(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros });
-    salvar('dividas', dividas);
+  // Validação explícita: os atributos HTML não impedem dados inválidos
+  // quando o formulário é acionado por código ou por dados restaurados.
+  if (!Number.isFinite(total) || total <= 0) {
+    alert('Informe um valor total válido e maior que zero.');
+    return;
+  }
+  if (!Number.isSafeInteger(parcelas) || parcelas < 1 || parcelas > 600) {
+    alert('Informe um número inteiro de parcelas entre 1 e 600.');
+    return;
+  }
+  if (!nome || nome.length > 120) {
+    alert('Informe um nome para a dívida com até 120 caracteres.');
+    return;
+  }
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mesInicio)) {
+    alert('Informe um mês válido para a primeira parcela.');
+    return;
+  }
+  if (taxaJurosInformada && (!Number.isFinite(taxaJuros) || taxaJuros < 0)) {
+    alert('Informe uma taxa de juros válida e não negativa, ou deixe o campo vazio.');
+    return;
+  }
+
+  const valorParcela = total / parcelas;
+
+  const finalizarDivida = async () => {
+    const anteriores = dividas.map(d => ({ ...d }));
+    dividas.push({ id: gerarIdUnico(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros, taxaJurosInformada });
+    if (!(await salvar('dividas', dividas))) {
+      dividas = anteriores;
+      atualizarTudo();
+      return;
+    }
     document.getElementById('form-divida').reset();
     document.getElementById('d-mes-inicio').value = chaveMesAtual();
     atualizarTudo();
@@ -1547,26 +1925,36 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
   const rendaMensal = calcularRendaMediaMensal();
   const percentualComprometido = rendaMensal > 0 ? (valorParcela / rendaMensal) * 100 : 0;
   if (percentualComprometido >= 20 || parcelas >= 6) {
-    const textoAlerta = `A dívida "<strong>${nome}</strong>" vai gerar parcelas de <strong>${formatarMoeda(valorParcela)}</strong> por <strong>${parcelas} meses</strong>${rendaMensal > 0 ? `, comprometendo cerca de <strong>${percentualComprometido.toFixed(0)}%</strong> da sua renda mensal média` : ''}. Isso vai afetar seu orçamento por um bom tempo. Deseja continuar mesmo assim?`;
+    const textoAlerta = `A dívida "<strong>${finiaEscapar(nome)}</strong>" vai gerar parcelas de <strong>${formatarMoeda(valorParcela)}</strong> por <strong>${parcelas} meses</strong>${rendaMensal > 0 ? `, comprometendo cerca de <strong>${percentualComprometido.toFixed(0)}%</strong> da sua renda mensal média` : ''}. Isso vai afetar seu orçamento por um bom tempo. Deseja continuar mesmo assim?`;
     confirmarComRobo(textoAlerta, finalizarDivida);
   } else { finalizarDivida(); }
 });
 
-function pagarParcela(id) {
+async function pagarParcela(id) {
   const divida = dividas.find(d => d.id === id);
-  if (divida && divida.parcelasPagas < divida.parcelas) {
-    const proximaParcelaNum = divida.parcelasPagas + 1;
-    const nomeSugestao = `Parcela ${proximaParcelaNum}/${divida.parcelas} - ${divida.nome}`;
-    const nomeGastoDigitado = prompt("Escreva o nome/descrição para este gasto da parcela:", nomeSugestao);
-    if (nomeGastoDigitado === null) return;
-    divida.parcelasPagas++;
-    transacoes.push({ id: Date.now(), tipo: 'gasto', valor: divida.valorParcela, categoria: 'Outros', data: new Date().toISOString().split('T')[0], desc: nomeGastoDigitado.trim() || nomeSugestao });
-    salvarTransacoes();
-    salvar('dividas', dividas);
-    atualizarTudo();
+  if (!divida || divida.parcelasPagas >= divida.parcelas) return;
+  const dividasAnteriores = dividas.map(d => ({ ...d }));
+  const transacoesAnteriores = transacoes.slice();
+  const proximaParcelaNum = divida.parcelasPagas + 1;
+  const nomeSugestao = `Parcela ${proximaParcelaNum}/${divida.parcelas} - ${divida.nome}`;
+  const nomeGastoDigitado = prompt("Escreva o nome/descrição para este gasto da parcela:", nomeSugestao);
+  if (nomeGastoDigitado === null) return;
+  divida.parcelasPagas++;
+  const mesParcela = somarMeses(divida.mesInicio, divida.parcelasPagas);
+  const dataParcela = mesParcela + '-05';
+  transacoes.push({ id: gerarIdUnico(), tipo: 'gasto', valor: divida.valorParcela, categoria: divida.categoria || 'Outros', data: dataParcela, desc: nomeGastoDigitado.trim() || nomeSugestao });
+  if (!(await salvarLote([{ base: 'transacoes', valor: transacoes }, { base: 'dividas', valor: dividas }]))) {
+    dividas = dividasAnteriores;
+    transacoes = transacoesAnteriores;
   }
+  atualizarTudo();
 }
-function deletarDivida(id){ dividas = dividas.filter(d => d.id !== id); salvar('dividas', dividas); atualizarTudo(); }
+async function deletarDivida(id){
+  const anteriores = dividas.map(d => ({ ...d }));
+  dividas = dividas.filter(d => d.id !== id);
+  if (!(await salvar('dividas', dividas))) dividas = anteriores;
+  atualizarTudo();
+}
 
 function renderizarDividas() {
   const container = document.getElementById('lista-dividas');
@@ -1581,7 +1969,7 @@ function renderizarDividas() {
 
     return `<div class="divida-card ${quitada ? 'quitada' : ''}">
       <div class="divida-topo">
-        <div><div class="divida-nome">${d.nome}</div><span class="divida-badge-cat">${d.categoria || 'Outros'}</span></div>
+        <div><div class="divida-nome">${finiaEscapar(d.nome)}</div><span class="divida-badge-cat">${finiaEscapar(d.categoria || 'Outros')}</span></div>
         ${quitada ? '<span style="color:var(--green);" class="fw-bold"><i class="bi bi-check-all"></i> Quitada</span>' : ''}
       </div>
       <div class="progresso-wrap"><div class="progresso-fill" style="width:${percProgresso}%; background:${quitada ? 'var(--grad-green)' : 'var(--grad-cyan)'};"></div></div>
@@ -1590,24 +1978,32 @@ function renderizarDividas() {
         <div class="item"><b>Valor da Parcela</b><span>${formatarMoeda(d.valorParcela)}</span></div>
         <div class="item"><b>Valor Restante</b><span style="color:${quitada ? 'var(--green)' : 'var(--amber)'};">${quitada ? formatarMoeda(0) : formatarMoeda(valorRestante)}</span></div>
         <div class="item"><b>Quitação Estimada</b><span style="font-size:.8rem;">${quitada ? '—' : dataQuitacao}</span></div>
-        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${d.taxaJuros ? d.taxaJuros.toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${d.id})"></i>` : ''}</span></div>
+        <div class="item"><b>Taxa de Juros</b><span style="font-size:.85rem;">${(d.taxaJurosInformada === true || (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0)) ? Number(d.taxaJuros).toFixed(2) + '% a.m.' : 'Não informada'} ${!quitada ? `<i class="bi bi-pencil-fill" style="cursor:pointer; font-size:.7rem; color:var(--text-secondary);" onclick="editarTaxaJuros(${finiaIdSeguro(d.id)})"></i>` : ''}</span></div>
       </div>
       <div class="d-flex gap-2 mt-2">
-        ${!quitada ? `<button class="btn btn-sm btn-success p-1 px-2" onclick="pagarParcela(${d.id})"><i class="bi bi-check-circle"></i> Pagar Parcela</button>
-        <button class="btn btn-sm btn-secondary p-1 px-2" onclick="abrirCronogramaDivida(${d.id})"><i class="bi bi-calendar-week"></i> Cronograma</button>` : ''}
-        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarDivida(${d.id})"><i class="bi bi-trash"></i></button>
+        ${!quitada ? `<button class="btn btn-sm btn-success p-1 px-2" onclick="pagarParcela(${finiaIdSeguro(d.id)})"><i class="bi bi-check-circle"></i> Pagar Parcela</button>
+        <button class="btn btn-sm btn-secondary p-1 px-2" onclick="abrirCronogramaDivida(${finiaIdSeguro(d.id)})"><i class="bi bi-calendar-week"></i> Cronograma</button>` : ''}
+        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarDivida(${finiaIdSeguro(d.id)})"><i class="bi bi-trash"></i></button>
       </div>
     </div>`;
   }).join('');
 }
 
-function editarTaxaJuros(id) {
+async function editarTaxaJuros(id) {
   const divida = dividas.find(d => d.id === id);
   if (!divida) return;
-  const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, divida.taxaJuros || 0));
+  const taxaAtualConhecida = divida.taxaJurosInformada === true || (divida.taxaJurosInformada !== false && Number(divida.taxaJuros) > 0);
+  const valorInicial = taxaAtualConhecida ? String(divida.taxaJuros) : '';
+  const novaTaxa = parseFloat(prompt(`Taxa de juros mensal de "${divida.nome}" (% ao mês, ex: 2.5):`, valorInicial));
   if (isNaN(novaTaxa) || novaTaxa < 0) return;
+  const taxaAnterior = divida.taxaJuros;
+  const informadoAnterior = divida.taxaJurosInformada;
   divida.taxaJuros = novaTaxa;
-  salvar('dividas', dividas);
+  divida.taxaJurosInformada = true;
+  if (!(await salvar('dividas', dividas))) {
+    divida.taxaJuros = taxaAnterior;
+    divida.taxaJurosInformada = informadoAnterior;
+  }
   atualizarTudo();
 }
 
@@ -1621,96 +2017,72 @@ function editarTaxaJuros(id) {
    mínima "roda" como dinheiro extra para a próxima da fila —
    esse é o efeito clássico da bola de neve rolando ladeira abaixo.
    ================================================================== */
-function simularQuitacao(dividasAtivas, valorExtraMensal, estrategia) {
-  let saldos = dividasAtivas.map(d => ({
-    nome: d.nome,
-    saldo: d.valorParcela * (d.parcelas - d.parcelasPagas),
-    parcelaMinima: d.valorParcela,
-    taxaMensal: (d.taxaJuros || 0) / 100
-  }));
-
-  let mes = 0, jurosTotalPago = 0;
-  const MAX_MESES = 600; // trava de segurança contra loop infinito quando o valor extra não é suficiente
-
-  while (saldos.some(d => d.saldo > 0.01) && mes < MAX_MESES) {
-    mes++;
-
-    // 1. Aplica juros do mês sobre o saldo ainda devido de cada dívida ativa
-    saldos.forEach(d => { if (d.saldo > 0.01) { const juros = d.saldo * d.taxaMensal; d.saldo += juros; jurosTotalPago += juros; } });
-
-    // 2. Paga a parcela mínima de todas as dívidas ainda ativas
-    saldos.forEach(d => { if (d.saldo > 0.01) d.saldo -= Math.min(d.parcelaMinima, d.saldo); });
-
-    // 3. "Bônus" acumulado = soma das parcelas mínimas de tudo que já foi quitado até agora
-    const extraAcumulado = saldos.filter(d => d.saldo <= 0.01).reduce((s, d) => s + d.parcelaMinima, 0);
-
-    // 4. Direciona o extra mensal + o bônus acumulado para a dívida-alvo da estratégia escolhida
-    const ordenadas = saldos.filter(d => d.saldo > 0.01)
-      .sort((a, b) => estrategia === 'avalanche' ? b.taxaMensal - a.taxaMensal : a.saldo - b.saldo);
-    let disponivel = valorExtraMensal + extraAcumulado;
-    for (const d of ordenadas) {
-      if (disponivel <= 0) break;
-      const pagamento = Math.min(disponivel, d.saldo);
-      d.saldo -= pagamento;
-      disponivel -= pagamento;
-    }
-  }
-
-  return { meses: mes, jurosTotalPago, estourouLimite: mes >= MAX_MESES };
-}
+/* simularQuitacao() removido em 2026-12-04: código morto, nunca chamado,
+   e reaplicava juros (taxa || 0) sobre parcelas contratuais. O comparador
+   (compararEstrategiasQuitacao) ordena dívidas sem simular prazo/economia. */
 
 function compararEstrategiasQuitacao() {
-  const dividasAtivas = dividas.filter(d => d.parcelasPagas < d.parcelas);
+  const ativas = dividas.filter(d => Number(d.parcelasPagas) < Number(d.parcelas));
   const container = document.getElementById('resultado-comparador');
+  if (!container) return;
 
-  if (dividasAtivas.length === 0) {
+  if (!ativas.length) {
     container.innerHTML = '<p class="text-secondary text-center mb-0">Você não tem dívidas ativas para comparar. 🎉</p>';
     return;
   }
 
-  const extraMensal = parseFloat(document.getElementById('comparador-extra-mensal').value) || 0;
-  const bolaDeNeve = simularQuitacao(dividasAtivas, extraMensal, 'bola_de_neve');
-  const avalanche = simularQuitacao(dividasAtivas, extraMensal, 'avalanche');
+  // O cadastro guarda parcelas contratuais, não o saldo principal atualizado,
+  // CET, amortização ou regras de liquidação antecipada. Não é correto reaplicar
+  // juros sobre a soma das parcelas nem apresentar prazo/economia simulados.
+  const taxaConhecida = d => d.taxaJurosInformada === true ||
+    (d.taxaJurosInformada !== false && Number(d.taxaJuros) > 0);
+  const saldoContratualRestante = d =>
+    Math.max(0, Number(d.valorParcela) || 0) *
+    Math.max(0, Number(d.parcelas) - Number(d.parcelasPagas));
 
-  const temJurosInformados = dividasAtivas.some(d => d.taxaJuros > 0);
-  const maisRapida = bolaDeNeve.meses <= avalanche.meses ? 'bola_de_neve' : 'avalanche';
-  const maisBarata = bolaDeNeve.jurosTotalPago <= avalanche.jurosTotalPago ? 'bola_de_neve' : 'avalanche';
+  const bolaDeNeve = ativas.slice().sort((a, b) =>
+    saldoContratualRestante(a) - saldoContratualRestante(b));
+  const avalanche = ativas.slice().sort((a, b) => {
+    const aConhecida = taxaConhecida(a);
+    const bConhecida = taxaConhecida(b);
+    if (aConhecida !== bConhecida) return aConhecida ? -1 : 1;
+    return (Number(b.taxaJuros) || 0) - (Number(a.taxaJuros) || 0);
+  });
 
-  const cardEstrategia = (nome, chave, resultado, icone) => `
-    <div class="col-md-6">
-      <div class="estrategia-card ${chave === maisBarata ? 'vencedora' : ''}">
-        <h6><i class="bi ${icone}"></i> ${nome} ${chave === maisBarata ? '<span class="badge" style="background:rgba(0,255,171,.15); color:var(--green); font-size:.65rem;">Economiza mais</span>' : ''}</h6>
-        <div class="estrategia-metrica"><span>Tempo até quitar tudo</span><span class="font-mono fw-bold">${resultado.meses} meses</span></div>
-        <div class="estrategia-metrica"><span>Data estimada de quitação total</span><span class="font-mono">${nomeMesChave(somarMeses(chaveMesAtual(), resultado.meses - 1))}</span></div>
-        <div class="estrategia-metrica"><span>Total pago em juros</span><span class="font-mono" style="color:var(--pink);">${temJurosInformados ? formatarMoeda(resultado.jurosTotalPago) : 'sem taxa informada'}</span></div>
-      </div>
-    </div>`;
+  const lista = (itens, estrategia) => '<ol class="mb-0">' + itens.map(d => {
+    const total = finiaMoeda(saldoContratualRestante(d));
+    const taxa = taxaConhecida(d)
+      ? Number(d.taxaJuros).toFixed(2) + '% a.m.'
+      : 'taxa não informada';
+    return '<li class="mb-2"><strong>' + finiaEscapar(d.nome || 'Dívida sem nome') +
+      '</strong> — ' + total + ' em parcelas contratuais restantes; ' + taxa + '.</li>';
+  }).join('') + '</ol>';
 
-  let html = '<div class="row g-3">';
-  html += cardEstrategia('Bola de Neve', 'bola_de_neve', bolaDeNeve, 'bi-snow2');
-  html += cardEstrategia('Avalanche', 'avalanche', avalanche, 'bi-cloud-lightning-rain-fill');
-  html += '</div>';
-
-  const diferencaMesesTotal = Math.abs(bolaDeNeve.meses - avalanche.meses);
-  const diferencaJuros = Math.abs(bolaDeNeve.jurosTotalPago - avalanche.jurosTotalPago);
-
-  html += `<p class="text-secondary mt-3 mb-0" style="font-size:.85rem;">`;
-  if (!temJurosInformados) {
-    html += `💡 Como nenhuma dívida tem taxa de juros informada, os dois métodos terminam no mesmo prazo — a diferença real da Avalanche só aparece quando as taxas de juros são cadastradas (clique no lápis ✏️ ao lado de "Taxa de Juros" em cada dívida).`;
-  } else if (diferencaMesesTotal === 0 && diferencaJuros < 1) {
-    html += `Neste cenário, as duas estratégias praticamente empatam. Vá de Bola de Neve se motivação for o mais importante.`;
-  } else {
-    html += `🏆 A <strong>${maisBarata === 'avalanche' ? 'Avalanche' : 'Bola de Neve'}</strong> economiza aproximadamente <strong>${formatarMoeda(diferencaJuros)}</strong> em juros${diferencaMesesTotal > 0 ? ` e termina ${diferencaMesesTotal} ${diferencaMesesTotal === 1 ? 'mês' : 'meses'} ${maisRapida === maisBarata ? 'antes' : 'depois'}` : ''} em comparação com a outra estratégia neste cenário.`;
-  }
-  html += `</p>`;
-
-  container.innerHTML = html;
+  const semTaxa = ativas.filter(d => !taxaConhecida(d));
+  const extra = Math.max(0, Number(document.getElementById('comparador-extra-mensal')?.value) || 0);
+  container.innerHTML =
+    '<div class="row g-3">' +
+      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-snow2"></i> Menor compromisso contratual</h6>' +
+      '<p class="small text-secondary">Ordena pelo total de parcelas contratuais restantes; não equivale ao saldo devedor nem à Bola de Neve técnica.</p>' +
+      lista(bolaDeNeve, 'bola_de_neve') + '</div></div>' +
+      '<div class="col-md-6"><div class="estrategia-card"><h6><i class="bi bi-cloud-lightning-rain-fill"></i> Avalanche</h6>' +
+      '<p class="small text-secondary">Prioriza a maior taxa mensal conhecida; taxas ausentes ficam no fim.</p>' +
+      lista(avalanche, 'avalanche') + '</div></div>' +
+    '</div>' +
+    '<div class="alert alert-warning mt-3 mb-0">' +
+      '<strong>Comparação de ordem, não de economia ou prazo.</strong>' +
+      '<p class="mb-1">O cadastro atual não informa saldo devedor atualizado, CET completo nem composição de amortização. Por isso, o FinControl não calcula meses para quitar nem juros economizados: esses números seriam imprecisos.</p>' +
+      '<p class="mb-1">Valor extra mensal informado: <strong>' + finiaMoeda(extra) + '</strong>. Use-o como referência de planejamento, não como previsão de quitação.</p>' +
+      (semTaxa.length
+        ? '<p class="mb-0">Taxas pendentes: ' + semTaxa.map(d => finiaEscapar(d.nome || 'Dívida sem nome')).join(', ') + '. Informe as taxas no lápis ao lado de cada dívida para melhorar a ordem Avalanche. Se a taxa for realmente 0%, registre 0.</p>'
+        : '<p class="mb-0">Confirme taxas e saldo diretamente nos contratos e aplicativos dos credores antes de decidir a estratégia.</p>') +
+    '</div>';
 }
 
 function abrirCronogramaDivida(id) {
   const divida = dividas.find(d => d.id === id);
   if (!divida) return;
-  document.getElementById('cronogramaTitulo').innerHTML = `<i class="bi bi-calendar-week icon-glow"></i> Cronograma — ${divida.nome}`;
+  document.getElementById('cronogramaTitulo').innerHTML = `<i class="bi bi-calendar-week icon-glow"></i> Cronograma — ${finiaEscapar(divida.nome)}`;
   let linhas = '';
   for (let i = 1; i <= divida.parcelas; i++) {
     const chaveParcela = somarMeses(divida.mesInicio, i - 1);
@@ -1732,11 +2104,13 @@ function renderizarGraficoProjecao() {
   for (let i = 0; i < 12; i++) {
     const chave = somarMeses(chaveMesAtual(), i);
     let total = 0;
-    dividasAtivas.forEach(d => { const restantes = d.parcelas - d.parcelasPagas; if (i < restantes) total += d.valorParcela; });
+    dividasAtivas.forEach(d => { const restantes = d.parcelas - d.parcelasPagas; const inicio = Math.max(0, diferencaMeses(chaveMesAtual(), d.mesInicio)); if (i >= inicio && i < inicio + restantes) total += d.valorParcela; });
     fundos.forEach(f => {
       const mesesRestantes = Math.max(1, diferencaMeses(chaveMesAtual(), f.mesVencimento));
       const restante = Math.max(0, f.valorTotal - (f.valorGuardado || 0));
-      if (restante > 0 && diferencaMeses(chaveMesAtual(), f.mesVencimento) >= i && i <= mesesRestantes - 1) total += restante / mesesRestantes;
+      if (restante <= 0) return;
+      if (diferencaMeses(chaveMesAtual(), f.mesVencimento) < 0) { if (i === 0) total += restante; return; }
+      if (diferencaMeses(chaveMesAtual(), f.mesVencimento) >= i && i <= mesesRestantes - 1) total += restante / mesesRestantes;
     });
     meses.push(NOMES_MESES[parseInt(chave.split('-')[1]) - 1].slice(0,3) + '/' + chave.split('-')[0].slice(2));
     valores.push(Math.round(total));
@@ -1759,9 +2133,18 @@ function renderizarGraficoProjecao() {
 /* ==================================================================
    🗂️ MÉTODO DOS POTES (ENVELOPES / ORÇAMENTO BASE ZERO)
    ================================================================== */
-function inicializarPotesForm() { document.getElementById('pote-renda').value = potes.renda || ''; renderizarPotesLista(); }
-function salvarRendaPotes() { potes.renda = parseFloat(document.getElementById('pote-renda').value) || 0; salvarPotes(); atualizarPotesUI(); }
-function salvarPotes() { salvar('potes', potes); }
+function inicializarPotesForm() { document.getElementById('pote-renda').value = privacidadeAtiva ? '' : (potes.renda || ''); renderizarPotesLista(); }
+async function salvarRendaPotes() {
+  const anterior = { ...potes };
+  potes.renda = parseFloat(document.getElementById('pote-renda').value) || 0;
+  const tentativa = { ...potes };
+  if (!(await salvarPotes()) && JSON.stringify(potes) === JSON.stringify(tentativa)) {
+    potes = anterior;
+    document.getElementById('pote-renda').value = potes.renda || '';
+  }
+  atualizarPotesUI();
+}
+function salvarPotes() { return salvar('potes', potes); }
 
 function renderizarPotesLista() {
   const container = document.getElementById('lista-potes');
@@ -1773,19 +2156,20 @@ function renderizarPotesLista() {
         <div class="pote-icone" style="background:${p.cor}22; color:${p.cor};"><i class="bi ${p.icone}"></i></div>
         <div class="flex-fill"><div class="pote-nome">${p.nome}</div><div class="pote-percentual">${pct}% da renda</div></div>
       </div>
-      <input type="number" class="form-control" value="${valor || ''}" placeholder="0,00" oninput="atualizarValorPote('${p.chave}', this.value)">
+      <input type="number" class="form-control" value="${privacidadeAtiva ? '' : (valor || '')}" placeholder="${privacidadeAtiva ? '••••••' : '0,00'}" oninput="atualizarValorPote('${p.chave}', this.value)">
     </div>`;
   }).join('');
 }
 
-function atualizarValorPote(chave, valor) {
+async function atualizarValorPote(chave, valor) {
+  const anterior = { ...potes };
   potes[chave] = parseFloat(valor) || 0;
-  salvarPotes();
-  atualizarPotesUI();
+  const tentativa = { ...potes };
+  if (!(await salvarPotes()) && JSON.stringify(potes) === JSON.stringify(tentativa)) potes = anterior;
+  atualizarResumoPotes();
 }
 
-function atualizarPotesUI() {
-  renderizarPotesLista();
+function atualizarResumoPotes() {
   const alocado = DEFINICAO_POTES.reduce((s, p) => s + (potes[p.chave] || 0), 0);
   const sobra = (potes.renda || 0) - alocado;
   const widget = document.getElementById('widget-sobra-potes');
@@ -1799,6 +2183,10 @@ function atualizarPotesUI() {
   }
 
   renderizarGraficoPotes(alocado);
+}
+function atualizarPotesUI() {
+  renderizarPotesLista();
+  atualizarResumoPotes();
 }
 
 function renderizarGraficoPotes(alocado) {
@@ -1822,29 +2210,47 @@ function renderizarGraficoPotes(alocado) {
    🛟 RESERVA DE EMERGÊNCIA — PAGUE-SE PRIMEIRO
    ================================================================== */
 function inicializarReservaForm() {
-  document.getElementById('reserva-custo-fixo').value = reserva.custoFixoMensal || '';
+  document.getElementById('reserva-custo-fixo').value = privacidadeAtiva ? '' : (reserva.custoFixoMensal || '');
   document.getElementById('reserva-meta-meses').value = reserva.metaMeses || 6;
 }
-function salvarMetaReserva() {
+async function salvarMetaReserva() {
+  const anterior = { ...reserva };
   reserva.custoFixoMensal = parseFloat(document.getElementById('reserva-custo-fixo').value) || 0;
   reserva.metaMeses = parseInt(document.getElementById('reserva-meta-meses').value) || 6;
-  salvarReserva(); atualizarReservaUI();
+  const tentativa = { ...reserva };
+  if (!(await salvarReserva()) && JSON.stringify(reserva) === JSON.stringify(tentativa)) {
+    reserva = anterior;
+    inicializarReservaForm();
+  }
+  atualizarReservaUI();
 }
-function salvarReserva() { salvar('reserva', reserva); }
+function salvarReserva() { return salvar('reserva', reserva); }
 
-function aportarReserva(valor) { reserva.total = (reserva.total || 0) + valor; salvarReserva(); atualizarReservaUI(); atualizarTudo(); }
-function aportarReservaCustom() {
+async function aportarReserva(valor) {
+  const anterior = { ...reserva };
+  reserva.total = (reserva.total || 0) + valor;
+  const tentativa = { ...reserva };
+  if (!(await salvarReserva())) {
+    if (JSON.stringify(reserva) === JSON.stringify(tentativa)) reserva = anterior;
+    atualizarReservaUI();
+    atualizarTudo();
+    return false;
+  }
+  atualizarReservaUI(); atualizarTudo();
+  return true;
+}
+async function aportarReservaCustom() {
   const valor = parseFloat(document.getElementById('reserva-valor-custom').value);
   if (!valor || valor <= 0) return;
-  aportarReserva(valor);
-  document.getElementById('reserva-valor-custom').value = '';
+  if (await aportarReserva(valor)) document.getElementById('reserva-valor-custom').value = '';
 }
-function aportarReservaModalCustom() {
+async function aportarReservaModalCustom() {
   const valor = parseFloat(document.getElementById('aporte-rapido-custom').value);
   if (!valor || valor <= 0) return;
-  aportarReserva(valor);
-  document.getElementById('aporte-rapido-custom').value = '';
-  fecharModal('modalAporteRapido');
+  if (await aportarReserva(valor)) {
+    document.getElementById('aporte-rapido-custom').value = '';
+    fecharModal('modalAporteRapido');
+  }
 }
 function abrirAporteRapidoModal() { new bootstrap.Modal(document.getElementById('modalAporteRapido')).show(); }
 
@@ -1866,29 +2272,38 @@ function atualizarReservaUI() {
 /* ==================================================================
    📦 FUNDO PREPARADO (SINKING FUNDS)
    ================================================================== */
-document.getElementById('form-fundo').addEventListener('submit', (e) => {
+document.getElementById('form-fundo').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!document.getElementById('f-nome').value.trim() || !Number.isFinite(parseFloat(document.getElementById('f-valor').value)) || parseFloat(document.getElementById('f-valor').value) <= 0 || !validarMesISO(document.getElementById('f-mes-vencimento').value)) { alert('Informe um nome, um valor maior que zero e um mês de vencimento válido.'); return; }
+  const anteriores = fundos.map(f => ({ ...f }));
   fundos.push({
-    id: Date.now(), nome: document.getElementById('f-nome').value,
+    id: gerarIdUnico(), nome: document.getElementById('f-nome').value,
     valorTotal: parseFloat(document.getElementById('f-valor').value),
     mesVencimento: document.getElementById('f-mes-vencimento').value,
     valorGuardado: 0
   });
-  salvarFundos();
+  if (!(await salvarFundos())) { fundos = anteriores; atualizarTudo(); return; }
   document.getElementById('form-fundo').reset();
   document.getElementById('f-mes-vencimento').value = somarMeses(chaveMesAtual(), 6);
   atualizarTudo();
 });
-function salvarFundos(){ salvar('fundos', fundos); }
-function deletarFundo(id){ fundos = fundos.filter(f => f.id !== id); salvarFundos(); atualizarTudo(); }
-function aportarFundo(id) {
+function salvarFundos(){ return salvar('fundos', fundos); }
+async function deletarFundo(id) {
+  const anteriores = fundos.map(f => ({ ...f }));
+  fundos = fundos.filter(f => f.id !== id);
+  if (!(await salvarFundos())) fundos = anteriores;
+  atualizarTudo();
+}
+async function aportarFundo(id) {
   const fundo = fundos.find(f => f.id === id);
   if (!fundo) return;
+  const anteriores = fundos.map(f => ({ ...f }));
   const restante = fundo.valorTotal - fundo.valorGuardado;
   const valor = parseFloat(prompt(`Quanto deseja guardar agora para "${fundo.nome}"? (restam ${formatarMoeda(restante)})`, ''));
   if (!valor || valor <= 0) return;
   fundo.valorGuardado = Math.min(fundo.valorTotal, fundo.valorGuardado + valor);
-  salvarFundos(); atualizarTudo();
+  if (!(await salvarFundos())) fundos = anteriores;
+  atualizarTudo();
 }
 
 function atualizarFundosUI() {
@@ -1904,7 +2319,7 @@ function atualizarFundosUI() {
 
     return `<div class="fundo-card">
       <div class="fundo-topo">
-        <div class="fundo-nome">${f.nome}</div>
+        <div class="fundo-nome">${finiaEscapar(f.nome)}</div>
         <div class="fundo-prazo">Vencimento: ${nomeMesChave(f.mesVencimento)}</div>
       </div>
       <div class="progresso-wrap mb-2"><div class="progresso-fill" style="width:${Math.min(100,pct)}%; background:${completo ? 'var(--grad-green)' : 'var(--grad-purple)'};"></div></div>
@@ -1915,8 +2330,8 @@ function atualizarFundosUI() {
           : `<span class="fundo-mensal-necessario">Guarde ${formatarMoeda(mensalNecessario)}/mês</span>`}
       </div>
       <div class="d-flex gap-2 mt-2">
-        ${!completo ? `<button class="btn btn-sm btn-purple p-1 px-2" onclick="aportarFundo(${f.id})"><i class="bi bi-plus-circle"></i> Guardar Valor</button>` : ''}
-        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarFundo(${f.id})"><i class="bi bi-trash"></i></button>
+        ${!completo ? `<button class="btn btn-sm btn-purple p-1 px-2" onclick="aportarFundo(${finiaIdSeguro(f.id)})"><i class="bi bi-plus-circle"></i> Guardar Valor</button>` : ''}
+        <button class="btn btn-sm btn-outline-danger p-1 px-2 ms-auto" onclick="deletarFundo(${finiaIdSeguro(f.id)})"><i class="bi bi-trash"></i></button>
       </div>
     </div>`;
   }).join('');
@@ -1954,13 +2369,13 @@ function renderizarVencimentosCheckin() {
     const chaveProxima = somarMeses(d.mesInicio, d.parcelasPagas);
     const [ay, am] = chaveProxima.split('-').map(Number);
     const dataProximaParcela = new Date(ay, am - 1, 5);
-    if (dataProximaParcela >= hoje && dataProximaParcela <= em7dias) itens.push(`💳 <strong>${d.nome}</strong> — parcela de ${formatarMoeda(d.valorParcela)}`);
+    if (dataProximaParcela >= hoje && dataProximaParcela <= em7dias) itens.push(`💳 <strong>${finiaEscapar(d.nome)}</strong> — parcela de ${formatarMoeda(d.valorParcela)}`);
   });
 
   fundos.forEach(f => {
     const [y,m] = f.mesVencimento.split('-').map(Number);
     const dataVenc = new Date(y, m-1, 1);
-    if (dataVenc >= hoje && dataVenc <= em7dias && f.valorGuardado < f.valorTotal) itens.push(`📦 <strong>${f.nome}</strong> — vence este mês, faltam ${formatarMoeda(f.valorTotal - f.valorGuardado)}`);
+    if (dataVenc >= hoje && dataVenc <= em7dias && f.valorGuardado < f.valorTotal) itens.push(`📦 <strong>${finiaEscapar(f.nome)}</strong> — vence este mês, faltam ${formatarMoeda(f.valorTotal - f.valorGuardado)}`);
   });
 
   const container = document.getElementById('ck-lista-vencimentos');
@@ -1982,18 +2397,23 @@ function renderizarStatusPotesCheckin() {
   }
 }
 
-function concluirCheckin() {
+async function concluirCheckin() {
   const entrada = parseFloat(document.getElementById('ck-entrada').value);
   const saida = parseFloat(document.getElementById('ck-saida').value);
   const hojeISO = new Date().toISOString().split('T')[0];
-
-  if (entrada > 0) transacoes.push({ id: Date.now(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
-  if (saida > 0) transacoes.push({ id: Date.now() + 1, tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
-  if (entrada > 0 || saida > 0) salvarTransacoes();
-
+  const transacoesAnteriores = transacoes.slice();
+  const novasTransacoes = transacoes.slice();
+  if (entrada > 0) novasTransacoes.push({ id: gerarIdUnico(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
+  if (saida > 0) novasTransacoes.push({ id: gerarIdUnico(), tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
+  const lote = [{ base: 'checkin_ultimo', valor: hojeISO }];
+  if (entrada > 0 || saida > 0) lote.push({ base: 'transacoes', valor: novasTransacoes });
+  if (!(await salvarLote(lote))) {
+    transacoes = transacoesAnteriores;
+    atualizarTudo();
+    return;
+  }
+  transacoes = novasTransacoes;
   checkinUltimo = hojeISO;
-  salvar('checkin_ultimo', checkinUltimo);
-
   fecharModal('modalCheckin');
   atualizarTudo();
   atualizarBadgeCheckin();
@@ -2020,7 +2440,7 @@ function atualizarBadgeCheckin() {
    e não protegia nada de verdade). Agora criar/desbloquear uma conta
    é o próprio ato de derivar a chave AES que cifra e decifra os dados.
    ================================================================== */
-const BASES_CONHECIDAS = ['transacoes','dividas','cofre_total','valor_hora','potes','reserva','fundos','checkin_ultimo'];
+const BASES_CONHECIDAS = ['transacoes','dividas','cofre_total','valor_hora','potes','reserva','fundos','checkin_ultimo','chaves_importadas'];
 
 /* Detecta dados do FinControl 2.0 (localStorage, não criptografado)
    ainda presentes no navegador, para oferecer migração automática. */
@@ -2029,16 +2449,47 @@ function existemDadosAntigosNoLocalStorage() {
   return BASES_CONHECIDAS.some(base => localStorage.getItem(`dados_${id}_${base}`) !== null);
 }
 async function migrarDadosAntigosParaContaAtual() {
+  if (!contaAtiva || !chaveMestraAtual) return false;
+  const emailOperacao = contaAtiva;
+  const chaveOperacao = chaveMestraAtual;
   const id = localStorage.getItem('f_usuario_logado') || 'visitante';
-  for (const base of BASES_CONHECIDAS) {
-    const bruto = localStorage.getItem(`dados_${id}_${base}`);
-    if (bruto !== null) {
-      try { await salvar(base, JSON.parse(bruto)); } catch (e) { console.error('Falha ao migrar', base, e); }
+  const chavesMigradas = [];
+  const validarSessao = () => {
+    if (contaAtiva !== emailOperacao || chaveMestraAtual !== chaveOperacao) {
+      throw new Error('A sessão mudou durante a migração dos dados antigos.');
     }
-  }
-  BASES_CONHECIDAS.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
-}
+  };
 
+  // Primeiro copia e confirma cada registro no cofre criptografado.
+  // Toda a operação fica vinculada à conta desbloqueada no início.
+  try {
+    for (const base of BASES_CONHECIDAS) {
+      validarSessao();
+      const bruto = localStorage.getItem(`dados_${id}_${base}`);
+      if (bruto === null) continue;
+
+      const valor = JSON.parse(bruto);
+      // salvar captura a conta e a chave de forma síncrona antes do primeiro await.
+      const salvo = await salvar(base, valor);
+      validarSessao();
+      if (!salvo) throw new Error('Não foi possível confirmar a gravação de ' + base);
+      chavesMigradas.push(base);
+    }
+    validarSessao();
+  } catch (erro) {
+    console.error('Migração interrompida; os dados antigos foram preservados:', erro);
+    localStorage.setItem('f_migracao_pendente_email', emailOperacao);
+    alert('Não foi possível concluir a migração dos dados antigos. A cópia original foi preservada neste navegador. Desbloqueie novamente esta mesma conta após corrigir o problema para tentar outra vez.');
+    return false;
+  }
+
+  // Só remove as fontes depois que todas as gravações e a sessão foram confirmadas.
+  chavesMigradas.forEach(base => localStorage.removeItem(`dados_${id}_${base}`));
+  if (localStorage.getItem('f_migracao_pendente_email') === emailOperacao) {
+    localStorage.removeItem('f_migracao_pendente_email');
+  }
+  return true;
+}
 /* Decide qual tela mostrar ao carregar o app: seleção de conta(s)
    existentes, ou criação da primeira conta (com aviso de migração
    se houver dados antigos do FinControl 2.0 neste navegador). */
@@ -2067,9 +2518,11 @@ async function mostrarSelecaoContas() {
   document.getElementById('bloqueio-erro').style.display = 'none';
   document.getElementById('bloqueio-selecao-contas').style.display = 'block';
   const contas = await db.contas.toArray();
-  document.getElementById('lista-contas-bloqueio').innerHTML = contas.map(c =>
-    `<button type="button" class="conta-item-btn" onclick="mostrarTelaDesbloquear('${c.email.replace(/'/g, "\\'")}')"><i class="bi bi-person-circle"></i> <span>${c.nome}<br><small class="text-secondary">${c.email}</small></span></button>`
+  const listaContas = document.getElementById('lista-contas-bloqueio');
+  listaContas.innerHTML = contas.map(c =>
+    `<button type="button" class="conta-item-btn" data-email-conta="${finiaEscapar(c.email)}"><i class="bi bi-person-circle"></i> <span>${finiaEscapar(c.nome)}<br><small class="text-secondary">${finiaEscapar(c.email)}</small></span></button>`
   ).join('');
+  listaContas.querySelectorAll('[data-email-conta]').forEach(btn => btn.addEventListener('click', () => mostrarTelaDesbloquear(btn.dataset.emailConta)));
 }
 
 function mostrarTelaDesbloquear(email) {
@@ -2088,66 +2541,138 @@ function mostrarErroBloqueio(msg) { const el = document.getElementById('bloqueio
 function inicializarFormularioCriarConta() {
   document.getElementById('form-criar-conta').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const nome = document.getElementById('criar-nome').value.trim();
-    const email = document.getElementById('criar-email').value.trim().toLowerCase();
-    const senha = document.getElementById('criar-senha').value;
-    const senhaConfirma = document.getElementById('criar-senha-confirma').value;
+    if (autenticacaoEmAndamento) return;
+    autenticacaoEmAndamento = true;
+    const botao = e.currentTarget.querySelector('[type="submit"]');
+    if (botao) botao.disabled = true;
+    try {
+      const nome = document.getElementById('criar-nome').value.trim();
+      const email = document.getElementById('criar-email').value.trim().toLowerCase();
+      const senha = document.getElementById('criar-senha').value;
+      const senhaConfirma = document.getElementById('criar-senha-confirma').value;
 
-    if (!nome || !email || senha.length < 6) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 6 caracteres.'); return; }
-    if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
-    if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
+      if (!nome || !email || senha.length < 10) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 10 caracteres.'); return; }
+      if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
+      if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
 
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    chaveMestraAtual = await derivarChave(senha, salt);
-    contaAtiva = email;
-    const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' });
-    await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      chaveMestraAtual = await derivarChave(senha, salt);
+      contaAtiva = email;
+      const verificacao = await criptografarValor({ marca: 'FINCONTROL_OK' }, chaveMestraAtual);
+      await db.contas.put({ email, nome, salt: bufferParaBase64(salt), verificacao });
 
-    if (existemDadosAntigosNoLocalStorage()) await migrarDadosAntigosParaContaAtual();
-
-    finalizarDesbloqueio(nome);
+      if (existemDadosAntigosNoLocalStorage() && !(await migrarDadosAntigosParaContaAtual())) {
+        chaveMestraAtual = null;
+        contaAtiva = null;
+        await iniciarAppSeguro();
+        return;
+      }
+      await finalizarDesbloqueio(nome);
+    } catch (erro) {
+      console.error('Falha ao criar conta FinControl:', erro);
+      chaveMestraAtual = null;
+      contaAtiva = null;
+      mostrarErroBloqueio('Não foi possível criar ou abrir a conta. Os dados antigos foram preservados; verifique o armazenamento e tente novamente.');
+    } finally {
+      autenticacaoEmAndamento = false;
+      if (botao) botao.disabled = false;
+    }
   });
 }
 
 function inicializarFormularioDesbloquear() {
   document.getElementById('form-desbloquear').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const email = e.target.dataset.email;
-    const senha = document.getElementById('desbloquear-senha').value;
-    const conta = await db.contas.get(email);
-    if (!conta) { mostrarErroBloqueio('Conta não encontrada.'); return; }
-
-    const salt = base64ParaBuffer(conta.salt);
-    const chaveTentativa = await derivarChave(senha, salt);
+    if (autenticacaoEmAndamento) return;
+    autenticacaoEmAndamento = true;
+    const botao = e.currentTarget.querySelector('[type="submit"]');
+    if (botao) botao.disabled = true;
     const chaveAnterior = chaveMestraAtual;
-    chaveMestraAtual = chaveTentativa;
     try {
-      const resultado = await descriptografarValor(conta.verificacao);
-      if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
+      const email = e.currentTarget.dataset.email;
+      const senha = document.getElementById('desbloquear-senha').value;
+      const conta = await db.contas.get(email);
+      if (!conta) { mostrarErroBloqueio('Conta não encontrada.'); return; }
+
+      if (Date.now() < bloqueioDesbloqueioAte) { mostrarErroBloqueio('Muitas tentativas. Aguarde ' + Math.ceil((bloqueioDesbloqueioAte - Date.now()) / 1000) + ' segundos.'); return; }
+      const salt = base64ParaBuffer(conta.salt);
+      const chaveTentativa = await derivarChave(senha, salt);
+      chaveMestraAtual = chaveTentativa;
+      try {
+        const resultado = await descriptografarValor(conta.verificacao, chaveTentativa);
+        if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
+      } catch (erro) {
+        chaveMestraAtual = chaveAnterior;
+        tentativasDesbloqueioFalhas++;
+        if (tentativasDesbloqueioFalhas >= 5) { bloqueioDesbloqueioAte = Date.now() + 30000; tentativasDesbloqueioFalhas = 0; mostrarErroBloqueio('Muitas tentativas. Aguarde 30 segundos.'); }
+        else mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
+        return;
+      }
+      contaAtiva = email;
+      tentativasDesbloqueioFalhas = 0; bloqueioDesbloqueioAte = 0;
+      if (localStorage.getItem('f_migracao_pendente_email') === email &&
+          !(await migrarDadosAntigosParaContaAtual())) {
+        chaveMestraAtual = null;
+        contaAtiva = null;
+        await iniciarAppSeguro();
+        return;
+      }
+      await finalizarDesbloqueio(conta.nome);
     } catch (erro) {
+      console.error('Falha ao desbloquear conta FinControl:', erro);
       chaveMestraAtual = chaveAnterior;
-      mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
-      return;
+      contaAtiva = null;
+      mostrarErroBloqueio('Não foi possível abrir a conta. Os dados foram preservados; verifique o armazenamento e tente novamente.');
+    } finally {
+      autenticacaoEmAndamento = false;
+      if (botao) botao.disabled = false;
     }
-    contaAtiva = email;
-    finalizarDesbloqueio(conta.nome);
   });
 }
 
 async function finalizarDesbloqueio(nome) {
-  localStorage.setItem('f_ultima_conta', contaAtiva); // apenas o e-mail, não é sensível — só lembra qual tela mostrar por padrão
   document.getElementById('conta-ativa-nome').innerText = nome;
+  const carregou = await carregarTudoDoBanco();
+  if (!carregou) return;
+  localStorage.setItem('f_ultima_conta', contaAtiva); // apenas o e-mail — lembra a tela padrão
   document.getElementById('tela-bloqueio').style.display = 'none';
-  await carregarTudoDoBanco();
 }
 
 function bloquearApp() {
+  // Invalida também qualquer autorização OAuth mantida em memória. Um callback
+  // atrasado não pode reconectar o Drive depois que o cofre for bloqueado.
+  tokenAcessoGoogle = null;
+  sessaoSolicitacaoGoogle = null;
+  const btnDriveConectar = document.getElementById('btn-drive-conectar');
+  const btnDriveEnviar = document.getElementById('btn-drive-enviar');
+  const btnDriveRestaurar = document.getElementById('btn-drive-restaurar');
+  if (btnDriveConectar) btnDriveConectar.innerHTML = '<i class="bi bi-google"></i> Conectar ao Google Drive';
+  if (btnDriveEnviar) btnDriveEnviar.style.display = 'none';
+  if (btnDriveRestaurar) btnDriveRestaurar.style.display = 'none';
+
+  // Limpa primeiro as referências sensíveis em memória antes de exibir a tela de bloqueio.
   chaveMestraAtual = null;
   contaAtiva = null;
   transacoes = []; dividas = []; fundos = [];
   potes = { renda: 0, fixas: 0, alimentacao: 0, dividas: 0, reserva: 0, lazer: 0 };
   reserva = { total: 0, metaMeses: 6, custoFixoMensal: 0 };
   cofreTotal = 0; valorHora = 0; checkinUltimo = null;
+  chavesImportadas = [];
+  previewExtratoAtual = [];
+  ultimoTextoArquivoImportado = null;
+
+  // Gráficos mantêm séries financeiras em memória mesmo após limpar os arrays.
+  [graficoApex, graficoPotes, graficoProjecao, graficoScoreSaude].forEach(grafico => {
+    if (grafico && typeof grafico.destroy === 'function') grafico.destroy();
+  });
+  graficoApex = null; graficoPotes = null; graficoProjecao = null; graficoScoreSaude = null;
+
+  // Relatórios e mensagens não persistidos também podem conter valores financeiros.
+  const relatorio = document.getElementById('finia-resultado');
+  if (relatorio) relatorio.innerHTML = '<div class="text-secondary small">Desbloqueie uma conta e gere uma nova análise para visualizar o relatório.</div>';
+  const chat = document.getElementById('caixa-chat');
+  if (chat) chat.innerHTML = '<div class="balao ia">🤖 FinControl 2.0 no ar. Desbloqueie uma conta para continuar.</div>';
+
   iniciarAppSeguro();
 }
 
@@ -2193,7 +2718,7 @@ const PALAVRAS_GANHO = ['recebi','ganhei','entrou','caiu','faturei','vendi'];
 const MAPA_CATEGORIAS = {
   uber: 'Transporte', '99': 'Transporte', taxi: 'Transporte', gasolina: 'Transporte', combustível: 'Transporte', combustivel: 'Transporte', onibus: 'Transporte', ônibus: 'Transporte', metro: 'Transporte', metrô: 'Transporte', estacionamento: 'Transporte', pedágio: 'Transporte', pedagio: 'Transporte',
   mercado: 'Alimentação', ifood: 'Alimentação', restaurante: 'Alimentação', lanche: 'Alimentação', supermercado: 'Alimentação', padaria: 'Alimentação', almoço: 'Alimentação', almoco: 'Alimentação', jantar: 'Alimentação',
-  aluguel: 'Moradia', luz: 'Moradia', água: 'Moradia', agua: 'Moradia', internet: 'Moradia', condominio: 'Moradia', condomínio: 'Moradia', 'conta de': 'Moradia',
+  aluguel: 'Moradia', luz: 'Moradia', água: 'Moradia', agua: 'Moradia', internet: 'Moradia', condominio: 'Moradia', condomínio: 'Moradia', 'conta de': 'Moradia', gás: 'Moradia', gas: 'Moradia',
   cinema: 'Lazer', show: 'Lazer', viagem: 'Lazer', jogo: 'Lazer', streaming: 'Lazer', festa: 'Lazer',
   salário: 'Salário', salario: 'Salário', pagamento: 'Salário', freela: 'Salário', freelance: 'Salário', cliente: 'Salário'
 };
@@ -2321,6 +2846,7 @@ function parseOFX(texto) {
     const memo = pegar('MEMO') || pegar('NAME') || 'Transação importada';
     if (!dtPosted || isNaN(trnAmt)) return;
     const dataISO = `${dtPosted.slice(0,4)}-${dtPosted.slice(4,6)}-${dtPosted.slice(6,8)}`;
+    if (!validarDataISO(dataISO)) return;
     const tipo = trnAmt < 0 ? 'gasto' : 'ganho';
     linhas.push({
       data: dataISO, valor: Math.abs(trnAmt), tipo, desc: memo,
@@ -2342,7 +2868,7 @@ function parseCSVComDeteccaoAutomatica(texto) {
   const linhasBrutas = texto.split(/\r?\n/).filter(l => l.trim() !== '');
   if (linhasBrutas.length < 2) { alert('Arquivo CSV vazio ou em formato não reconhecido.'); return; }
   const delimitador = detectarDelimitador(linhasBrutas[0]);
-  const cabecalho = linhasBrutas[0].split(delimitador).map(c => normalizarTexto(c.trim()));
+  const cabecalho = parseLinhaCSV(linhasBrutas[0], delimitador).map(c => normalizarTexto(c.trim()));
 
   const idxData = cabecalho.findIndex(c => c.includes('data') || c.includes('date'));
   const idxDesc = cabecalho.findIndex(c => c.includes('histor') || c.includes('descri') || c.includes('memo') || c.includes('lancamento') || c.includes('name'));
@@ -2361,7 +2887,7 @@ function exibirMapeamentoManual(linhasBrutas, delimitador, cabecalho) {
   document.getElementById('preview-extrato').style.display = 'none';
   ['map-col-data','map-col-desc','map-col-valor'].forEach((id, i) => {
     const select = document.getElementById(id);
-    select.innerHTML = cabecalho.map((c, idx) => `<option value="${idx}" ${idx === i ? 'selected' : ''}>${c || 'Coluna ' + (idx+1)}</option>`).join('');
+    select.innerHTML = cabecalho.map((c, idx) => `<option value="${idx}" ${idx === i ? 'selected' : ''}>${finiaEscapar(c || 'Coluna ' + (idx+1))}</option>`).join('');
   });
   document.getElementById('mapeamento-csv').dataset.linhas = JSON.stringify(linhasBrutas);
   document.getElementById('mapeamento-csv').dataset.delimitador = delimitador;
@@ -2381,7 +2907,7 @@ function reprocessarComMapeamentoManual() {
 function converterLinhasCSV(linhasBrutas, delimitador, idxData, idxDesc, idxValor) {
   const linhas = [];
   for (let i = 1; i < linhasBrutas.length; i++) {
-    const colunas = linhasBrutas[i].split(delimitador).map(c => c.trim().replace(/^"|"$/g, ''));
+    const colunas = parseLinhaCSV(linhasBrutas[i], delimitador);
     if (colunas.length <= Math.max(idxData, idxDesc, idxValor)) continue;
 
     const dataISO = converterDataFlexivel(colunas[idxData]);
@@ -2402,18 +2928,26 @@ function converterLinhasCSV(linhasBrutas, delimitador, idxData, idxDesc, idxValo
 
 function converterDataFlexivel(str) {
   str = (str || '').trim();
+  let iso = null;
   let m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);              // AAAA-MM-DD
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);             // DD/MM/AAAA
-  if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
-  m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);            // DD/MM/AA
-  if (m) return `20${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
-  return null;
+  if (m) iso = `${m[1]}-${m[2]}-${m[3]}`;
+  else {
+    m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);             // DD/MM/AAAA
+    if (m) iso = `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    else {
+      m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);            // DD/MM/AA
+      if (m) iso = `20${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    }
+  }
+  return iso && validarDataISO(iso) ? iso : null;
 }
 function parseValorBrasileiroOuInternacional(str) {
-  str = str.trim();
-  if (/,\d{1,2}$/.test(str)) return parseFloat(str.replace(/\./g, '').replace(',', '.')); // 1.234,56
-  return parseFloat(str);                                                                  // 1234.56
+  str = (str || '').trim();
+  const negativo = /^\(.*\)$/.test(str);
+  str = str.replace(/[()]/g, '');
+  if (/,\d{1,2}$/.test(str)) { const v = parseFloat(str.replace(/\./g, '').replace(',', '.')); return negativo ? -Math.abs(v) : v; }
+  const v = parseFloat(str);
+  return negativo ? -Math.abs(v) : v;
 }
 
 /* --- Prévia + confirmação de importação --- */
@@ -2422,19 +2956,22 @@ function exibirPreviewExtrato(linhas) {
   if (linhas.length === 0) { alert('Não encontrei nenhuma transação válida neste arquivo.'); return; }
 
   const fingerprintsExistentes = new Set(transacoes.map(t => fingerprintTransacao(t.data, t.tipo === 'gasto' ? -t.valor : t.valor, t.desc)));
-  previewExtratoAtual = linhas.map(l => ({
-    ...l,
-    duplicata: chavesImportadas.includes(l.idUnico) || fingerprintsExistentes.has(fingerprintTransacao(l.data, l.tipo === 'gasto' ? -l.valor : l.valor, l.desc))
-  }));
+  const vistosNoPreview = new Set();
+  previewExtratoAtual = linhas.map(l => {
+    const fp = fingerprintTransacao(l.data, l.tipo === 'gasto' ? -l.valor : l.valor, l.desc);
+    const duplicata = chavesImportadas.includes(l.idUnico) || fingerprintsExistentes.has(fp) || vistosNoPreview.has(fp);
+    vistosNoPreview.add(fp);
+    return { ...l, duplicata };
+  });
 
   const CATEGORIAS_DISPONIVEIS = ['Salário','Alimentação','Moradia','Transporte','Lazer','Outros'];
   const corpo = document.getElementById('tabela-preview-extrato');
   corpo.innerHTML = previewExtratoAtual.map((l, i) => `
     <tr class="${l.duplicata ? 'linha-duplicata' : ''}">
       <td><input type="checkbox" class="form-check-input" id="preview-check-${i}" ${l.duplicata ? '' : 'checked'}></td>
-      <td>${l.data.split('-').reverse().join('/')}</td>
-      <td>${l.desc}${l.duplicata ? ' <span class="badge-duplicata">possível duplicata</span>' : ''}</td>
-      <td><select class="form-select form-select-sm" id="preview-cat-${i}">${CATEGORIAS_DISPONIVEIS.map(c => `<option ${c === l.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></td>
+      <td>${finiaEscapar(String(l.data || '').split('-').reverse().join('/'))}</td>
+      <td>${finiaEscapar(l.desc)}${l.duplicata ? ' <span class="badge-duplicata">possível duplicata</span>' : ''}</td>
+      <td><select class="form-select form-select-sm" id="preview-cat-${i}">${CATEGORIAS_DISPONIVEIS.map(c => `<option ${c === l.categoria ? 'selected' : ''}>${finiaEscapar(c)}</option>`).join('')}</select></td>
       <td style="color:${l.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(l.valor)}</td>
       <td>${l.tipo === 'ganho' ? '🟢 Ganho' : '🔴 Gasto'}</td>
       <td></td>
@@ -2445,17 +2982,28 @@ function exibirPreviewExtrato(linhas) {
 }
 function marcarTodosPreview(valor) { previewExtratoAtual.forEach((_, i) => { document.getElementById('preview-check-' + i).checked = valor; }); }
 
-function confirmarImportacaoExtrato() {
+async function confirmarImportacaoExtrato() {
   let importadas = 0;
+  const transacoesAnteriores = transacoes.slice();
+  const chavesAnteriores = chavesImportadas.slice();
+  const novasTransacoes = transacoes.slice();
+  const novasChaves = chavesImportadas.slice();
   previewExtratoAtual.forEach((l, i) => {
     if (!document.getElementById('preview-check-' + i).checked) return;
     const categoriaEscolhida = document.getElementById('preview-cat-' + i).value;
-    transacoes.push({ id: Date.now() + i, tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
-    chavesImportadas.push(l.idUnico);
+    novasTransacoes.push({ id: gerarIdUnico(), tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
+    novasChaves.push(l.idUnico);
     importadas++;
   });
-  salvarTransacoes();
-  salvar('chaves_importadas', chavesImportadas);
+  if (!importadas) { cancelarImportacaoExtrato(); return; }
+  if (!(await salvarLote([{ base: 'transacoes', valor: novasTransacoes }, { base: 'chaves_importadas', valor: novasChaves }]))) {
+    transacoes = transacoesAnteriores;
+    chavesImportadas = chavesAnteriores;
+    atualizarTudo();
+    return;
+  }
+  transacoes = novasTransacoes;
+  chavesImportadas = novasChaves;
   cancelarImportacaoExtrato();
   atualizarTudo();
   exibirAlertaRobo('Importação concluída', `${importadas} transações importadas do extrato com sucesso.`, 'atencao');
@@ -2479,7 +3027,7 @@ function calcularPrevisaoPreditiva() {
   const gastoProjetadoMes = mediaDiariaGasto * diasNoMes;
   const dividasAtivas = dividas.filter(d => d.parcelasPagas < d.parcelas);
   const compromissosFixos = dividasAtivas.reduce((s, d) => s + d.valorParcela, 0);
-  const saldoProjetado = ganhosMes - gastoProjetadoMes;
+  const saldoProjetado = ganhosMes - gastoProjetadoMes - compromissosFixos;
   const trechoCompromissos = compromissosFixos > 0 ? ` Além disso, você já tem ${formatarMoeda(compromissosFixos)}/mês comprometidos em parcelas fixas.` : '';
 
   const texto = saldoProjetado >= 0
@@ -2516,13 +3064,13 @@ function renderizarCompromissosFixos() {
 
   let html = dividasAtivas.map(d => {
     const restantes = d.parcelas - d.parcelasPagas;
-    return `<div class="compromisso-item"><div><div class="nome">💳 ${d.nome}</div><div class="meses-restantes">Faltam ${restantes} ${restantes === 1 ? 'mês' : 'meses'}</div></div><div class="valor">${formatarMoeda(d.valorParcela)}/mês</div></div>`;
+    return `<div class="compromisso-item"><div><div class="nome">💳 ${finiaEscapar(d.nome)}</div><div class="meses-restantes">Faltam ${restantes} ${restantes === 1 ? 'mês' : 'meses'}</div></div><div class="valor">${formatarMoeda(d.valorParcela)}/mês</div></div>`;
   }).join('');
 
   html += fundosAtivos.map(f => {
     const mesesRestantes = Math.max(1, diferencaMeses(chaveMesAtual(), f.mesVencimento));
     const mensal = Math.max(0, f.valorTotal - f.valorGuardado) / mesesRestantes;
-    return `<div class="compromisso-item"><div><div class="nome">📦 ${f.nome}</div><div class="meses-restantes">Vence em ${nomeMesChave(f.mesVencimento)}</div></div><div class="valor">${formatarMoeda(mensal)}/mês</div></div>`;
+    return `<div class="compromisso-item"><div><div class="nome">📦 ${finiaEscapar(f.nome)}</div><div class="meses-restantes">Vence em ${nomeMesChave(f.mesVencimento)}</div></div><div class="valor">${formatarMoeda(mensal)}/mês</div></div>`;
   }).join('');
 
   container.innerHTML = html;
@@ -2532,16 +3080,212 @@ function renderizarCompromissosFixos() {
   totalBox.innerHTML = `<div><div style="font-size:.7rem; color:var(--text-secondary); text-transform:uppercase;">Total já comprometido por mês</div><div style="font-family:'JetBrains Mono', monospace; font-weight:700; font-size:1.05rem; color:var(--pink);">${formatarMoeda(totalMensal)}</div></div>${percentual !== null ? `<div style="text-align:right; font-size:.78rem; color:var(--text-secondary);">≈ ${percentual.toFixed(0)}% da sua renda média mensal</div>` : ''}`;
 }
 
+
+/* ==================================================================
+   FINCONTROL IA — RELATÓRIO FINANCEIRO PESSOAL (análise local)
+   ================================================================== */
+function finiaEscapar(valor) {
+  return String(valor == null ? '' : valor).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function finiaIdSeguro(valor) {
+  if (valor === null || valor === undefined || valor === '') return -1;
+  const numero = Number(valor);
+  return Number.isSafeInteger(numero) && numero >= 0 ? numero : -1;
+}
+function finiaMoeda(valor) { return privacidadeAtiva ? '••••••' : formatarMoeda(Number.isFinite(valor) ? valor : 0); }
+function finiaPeriodo() {
+  const agora = new Date();
+  const inicio = new Date(agora); inicio.setDate(agora.getDate() - 89); inicio.setHours(0,0,0,0);
+  return transacoes.filter(function(t) {
+    if (!t.data || !/^\d{4}-\d{2}-\d{2}$/.test(t.data)) return false;
+    const d = new Date(t.data + 'T00:00:00');
+    return d >= inicio && d <= agora;
+  });
+}
+function finiaCategorias(lancamentos) {
+  const grupos = [
+    {nome:'Moradia e contas', termos:['moradia','aluguel','condominio','condomínio','agua','água','luz','energia','gas','gás','internet','telefone','casa','conta']},
+    {nome:'Alimentação', termos:['aliment','mercado','supermercado','restaurante','delivery','ifood','lanche','comida','padaria']},
+    {nome:'Transporte', termos:['transporte','uber','99','combust','gasolina','posto','onibus','ônibus','metro','metrô','estacionamento','carro']},
+    {nome:'Saúde e educação', termos:['saude','saúde','farmacia','farmácia','medic','escola','educa','curso','faculdade','dentista']},
+    {nome:'Lazer e diversos', termos:[]}
+  ];
+  const totais = grupos.map(function(g){return {nome:g.nome,valor:0};});
+  const normalizar=function(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();};
+  const categoriaExplicita={
+    'moradia':0,'moradia e contas':0,'casa':0,'contas':0,'alimentacao':1,'transporte':2,
+    'saude':3,'educacao':3,'saude e educacao':3,'lazer':4,'diversos':4
+  };
+  const regras=[
+    {i:0,re:/\b(moradia|aluguel|condominio|agua|luz|energia|gas(?!olina)|internet|telefone|casa)\b/},
+    {i:1,re:/\b(alimentacao|mercado|supermercado|restaurante|delivery|ifood|lanche|comida|padaria)\b/},
+    {i:2,re:/\b(transporte|uber|99|combustivel|gasolina|posto|onibus|metro|estacionamento|carro)\b/},
+    {i:3,re:/\b(saude|farmacia|medic|escola|educacao|curso|faculdade|dentista)\b/}
+  ];
+  lancamentos.filter(function(t){return t.tipo==='gasto';}).forEach(function(t){
+    const cat=normalizar(t.categoria);
+    let indice=Object.prototype.hasOwnProperty.call(categoriaExplicita,cat)?categoriaExplicita[cat]:-1;
+    // A categoria gravada tem prioridade, mesmo quando não é um dos rótulos
+    // canônicos. Só usa a descrição como fallback se a categoria não mapear.
+    if(indice<0 && cat){
+      const regraCategoria=regras.find(function(r){return r.re.test(cat);});
+      indice=regraCategoria?regraCategoria.i:-1;
+    }
+    if(indice<0){
+      const texto=normalizar(t.desc);
+      const regra=regras.find(function(r){return r.re.test(texto);});
+      indice=regra?regra.i:4;
+    }
+    totais[indice].valor+=Number(t.valor)||0;
+  });
+  return totais;
+}
+function finiaMesesComRenda(lancamentos) {
+  const meses={};
+  lancamentos.filter(function(t){return t.tipo==='ganho';}).forEach(function(t){
+    const mes=(t.data||'').slice(0,7); if(mes) meses[mes]=(meses[mes]||0)+(Number(t.valor)||0);
+  });
+  const chaves=Object.keys(meses);
+  return {media:chaves.length?Object.values(meses).reduce(function(a,b){return a+b;},0)/chaves.length:0,meses:chaves.length,total:Object.values(meses).reduce(function(a,b){return a+b;},0)};
+}
+function finiaPainelBase() {
+  const periodo=finiaPeriodo();
+  const ganhos=periodo.filter(function(t){return t.tipo==='ganho';}).reduce(function(s,t){return s+(Number(t.valor)||0);},0);
+  const gastos=periodo.filter(function(t){return t.tipo==='gasto';}).reduce(function(s,t){return s+(Number(t.valor)||0);},0);
+  // Normaliza a janela de 90 dias; não divide apenas pelos meses que tiveram lançamentos.
+  const meses=90/30.4375;
+  const rendaPeriodo=ganhos/meses;
+  const renda=rendaPeriodo>0?rendaPeriodo:(Number(potes.renda)||0);
+  const categorias=finiaCategorias(periodo);
+  return {periodo:periodo,ganhos:ganhos,gastos:gastos,renda:renda,categorias:categorias,meses:meses,gastoMensal:gastos/meses,saldo:ganhos-gastos};
+}
+function finiaCard(titulo,corpo) {
+  return '<div class="card mb-3"><div class="card-header">'+titulo+'</div><div class="card-body">'+corpo+'</div></div>';
+}
+function finiaRaioX(b) {
+  const total=b.categorias.reduce(function(s,c){return s+c.valor;},0);
+  let linhas='<div class="table-responsive"><table class="table"><thead><tr><th>Categoria</th><th>Valor</th><th>% dos gastos</th></tr></thead><tbody>';
+  b.categorias.forEach(function(c){linhas+='<tr><td>'+c.nome+'</td><td>'+finiaMoeda(c.valor)+'</td><td>'+(total?(c.valor/total*100).toFixed(1):'0,0')+'%</td></tr>';});
+  linhas+='</tbody></table></div><p class="small text-secondary mt-2">Janela analisada: últimos 90 dias; '+b.periodo.length+' lançamentos encontrados. Percentuais calculados sobre os gastos identificados.</p>';
+  const ordenadas=b.categorias.slice().sort(function(a,c){return c.valor-a.valor;});
+  const verdades=[];
+  if(total>0) verdades.push('A maior categoria é '+ordenadas[0].nome+': '+finiaMoeda(ordenadas[0].valor)+' ('+(ordenadas[0].valor/total*100).toFixed(1)+'% dos gastos).');
+  if(b.renda>0) verdades.push('Os gastos observados equivalem a '+(b.gastoMensal/b.renda*100).toFixed(1)+'% da renda mensal média estimada.');
+  if(b.saldo<0) verdades.push('No período, as saídas superaram as entradas em '+finiaMoeda(Math.abs(b.saldo))+'.');
+  else verdades.push('O saldo líquido dos lançamentos da janela foi '+finiaMoeda(b.saldo)+'. Isso não significa necessariamente dinheiro disponível hoje.');
+  if(verdades.length<3) verdades.push('Há poucos dados para conclusões mais fortes; registre todas as entradas e saídas para reduzir pontos cegos.');
+  let horas='';
+  const hora=Number(document.getElementById('finia-hora').value)||valorHora||0;
+  if(hora>0) horas='<p class="mt-2"><strong>Custo em trabalho:</strong> '+ordenadas.slice(0,2).map(function(c){return c.nome+': '+(c.valor/hora).toFixed(1)+' horas';}).join(' · ')+'.</p>';
+  return finiaCard('Para onde o dinheiro vai — exatamente 5 categorias',linhas)+finiaCard('3 verdades observáveis nos números','<ol>'+verdades.slice(0,3).map(function(v){return '<li class="mb-2">'+finiaEscapar(v)+'</li>';}).join('')+'</ol>'+horas);
+}
+function finiaVazamentos(b) {
+  const lista=b.periodo.filter(function(t){return t.tipo==='gasto';});
+  const descricaoDe=function(t){return String(t.desc||'');};
+  const textoDe=function(t){return descricaoDe(t)+' '+String(t.categoria||'');};
+  // "Prime" só identifica assinatura quando aparece na descrição do serviço,
+  // nunca apenas porque a categoria ou outro campo contém essa palavra.
+  const ehAssinatura=function(s){return /assinatura|streaming|netflix|spotify|youtube premium|amazon prime|prime video|prime music|prime gaming|disney/i.test(s);};
+  const ehTarifa=function(s){return /tarifa|anuidade|manutencao de conta/i.test(s);};
+  const ehDelivery=function(s){return /delivery|ifood|rappi|uber eats/i.test(s);};
+  const soma=function(arr){return arr.reduce(function(s,t){return s+(Number(t.valor)||0);},0);};
+  // Cada lançamento pertence a no máximo um grupo, evitando somar a mesma
+  // cobrança duas vezes no cenário ilustrativo de economia.
+  const assin=lista.filter(function(t){const d=descricaoDe(t),s=textoDe(t);return ehAssinatura(d)&&!ehTarifa(s);});
+  const tarifas=lista.filter(function(t){return ehTarifa(textoDe(t));});
+  const delivery=lista.filter(function(t){const d=descricaoDe(t),s=textoDe(t);return !ehAssinatura(d)&&!ehTarifa(s)&&ehDelivery(d);});
+  const recorrentes={}; lista.forEach(function(t){const k=String(t.desc||'').toLowerCase().trim();if(k)recorrentes[k]=(recorrentes[k]||0)+1;});
+  const repetidos=Object.keys(recorrentes).filter(function(k){return recorrentes[k]>=2;});
+  const linhas=[];
+  if(assin.length) linhas.push('Revisar assinaturas/streaming: '+finiaMoeda(soma(assin))+' no período identificado; cancelar somente as não utilizadas.');
+  if(tarifas.length) linhas.push('Questionar tarifas e anuidades: '+finiaMoeda(soma(tarifas))+' no período; pedir pacote gratuito ou isenção.');
+  if(delivery.length) linhas.push('Delivery: '+finiaMoeda(soma(delivery))+' no período; definir limite semanal e reduzir frequência.');
+  if(repetidos.length) linhas.push('Descrições repetidas encontradas: '+finiaEscapar(repetidos.slice(0,6).join(', '))+'. Verificar recorrência e parcelas.');
+  if(!linhas.length) linhas.push('Não foram encontrados lançamentos com descrições claras de assinaturas, tarifas ou delivery. Isso não prova que não existam: descrições bancárias genéricas podem ocultá-los.');
+  const economia=(soma(assin)*0.75+soma(tarifas)+soma(delivery)*0.30)/b.meses;
+  return finiaCard('Auditoria de possíveis vazamentos', '<ul>'+linhas.map(function(x){return '<li class="mb-2">'+x+'</li>';}).join('')+'</ul><p class="mb-1"><strong>Cenário mensal ilustrativo (não garantido): '+finiaMoeda(economia)+'</strong></p><p class="small text-secondary mb-0">Simulação baseada em hipóteses fixas: reduzir 75% dos gastos identificados com assinaturas, considerar até 100% das tarifas como potencialmente evitáveis e reduzir 30% do delivery. Esses percentuais não foram confirmados pelo usuário e não representam economia garantida. Verifique cobranças, contratos, multas e necessidades antes de cancelar ou alterar serviços.</p>')+
+    finiaCard('Ordem de prioridade','<ol><li>Eliminar tarifa/anuidade negociável.</li><li>Cancelar assinatura sem uso após conferir a cobrança.</li><li>Reduzir delivery com teto semanal definido.</li><li>Conferir compras parceladas e renegociar juros/parcelas diretamente com o credor.</li></ol>');
+}
+function finiaDividas() {
+  const ativas=dividas.filter(function(d){return Number(d.parcelasPagas)<Number(d.parcelas);});
+  if(!ativas.length) return finiaCard('Dívidas','Nenhuma dívida ativa cadastrada. Cadastre suas dívidas para organizar a ordem de prioridade.');
+  const extra=Math.max(0,Number(document.getElementById('finia-extra').value)||0);
+  const dados=ativas.map(function(d){
+    const restantes=Math.max(0,Number(d.parcelas)-Number(d.parcelasPagas));
+    const taxaConhecida=d.taxaJurosInformada===true || (d.taxaJurosInformada!==false && Number(d.taxaJuros)>0);
+    return {nome:d.nome,restantes:restantes,parcela:Number(d.valorParcela)||0,juros:taxaConhecida?Number(d.taxaJuros):null,taxaConhecida:taxaConhecida,total:(Number(d.valorParcela)||0)*restantes};
+  });
+  const neve=dados.slice().sort(function(a,b){return a.total-b.total;});
+  const avalanche=dados.slice().sort(function(a,b){if(a.taxaConhecida!==b.taxaConhecida)return a.taxaConhecida?-1:1;return (b.juros||0)-(a.juros||0);});
+  const tabela=function(lista){return '<ol>'+lista.map(function(d){return '<li class="mb-2"><strong>'+finiaEscapar(d.nome)+'</strong> — '+finiaMoeda(d.total)+' em parcelas contratuais restantes; '+d.restantes+' parcelas de '+finiaMoeda(d.parcela)+'; juros '+(d.taxaConhecida?d.juros.toFixed(2)+'% a.m.':'não informados')+'.</li>';}).join('')+'</ol>';};
+  const saldo=dados.reduce(function(s,d){return s+d.total;},0);
+  const semTaxa=dados.some(function(d){return !d.taxaConhecida;});
+  return finiaCard('Organização das dívidas: menor compromisso x maior taxa',
+    '<p><strong>Extra mensal informado:</strong> '+finiaMoeda(extra)+'. Direcione esse valor para a dívida prioritária, mantendo as parcelas mínimas das demais.</p>'+
+    '<div class="row g-3"><div class="col-md-6"><h6>Menor compromisso contratual restante</h6>'+tabela(neve)+'</div><div class="col-md-6"><h6>Avalanche — maior taxa informada</h6>'+tabela(avalanche)+'</div></div>'+
+    '<p>Parcelas contratuais restantes somadas: <strong>'+finiaMoeda(saldo)+'</strong>.</p>'+
+    '<p class="small text-secondary mb-0">Não exibimos prazo de quitação estimado porque o cadastro atual guarda valor original, número de parcelas e taxa opcional, mas não o saldo devedor atualizado nem a composição de amortização. Aplicar juros novamente sobre a soma das parcelas distorceria o resultado. '+(semTaxa?'Uma ou mais taxas não foram informadas; a ordem Avalanche está incompleta e não permite comparar o custo de todas as dívidas.':'Confirme as taxas diretamente nos contratos e no saldo atualizado do credor.')+'</p>')+
+    finiaCard('Próxima ação','<ol><li>Confira no aplicativo de cada credor o saldo para quitação antecipada e o CET.</li><li>Considere a maior taxa conhecida (Avalanche) somente quando as taxas forem comparáveis. A ordenação por menor compromisso contratual serve apenas para visualizar valores restantes; não substitui o saldo devedor nem representa a Bola de Neve técnica.</li><li>Antes de renegociar, compare o CET total, tarifas, seguros e valor final pago.</li></ol>');
+}
+function finiaOrcamento(b) {
+  const renda=b.renda;
+  if(renda<=0) return finiaCard('Orçamento','Não há renda média identificável. Registre entradas de pelo menos um mês para calcular valores em reais.');
+  const essencial=renda*.50, desejos=renda*.30, futuro=renda*.20;
+  const lazer=Math.max(0,Math.min(desejos,b.gastoMensal*.10||desejos*.25));
+  const gatilho=String(document.getElementById('finia-gatilho').value||'não informado');
+  return finiaCard('Orçamento-base 50/30/20','<div class="row g-3"><div class="col-md-4"><div class="resumo-card"><h6>Essenciais · 50%</h6><h3>'+finiaMoeda(essencial)+'</h3></div></div><div class="col-md-4"><div class="resumo-card"><h6>Desejos · 30%</h6><h3>'+finiaMoeda(desejos)+'</h3></div></div><div class="col-md-4"><div class="resumo-card"><h6>Futuro/dívidas · 20%</h6><h3>'+finiaMoeda(futuro)+'</h3></div></div></div><p class="mt-3">Lazer sem culpa: teto inicial de <strong>'+finiaMoeda(lazer)+'/mês</strong>, dentro da verba de desejos. Gatilho informado: <strong>'+finiaEscapar(gatilho)+'</strong>.</p><p class="small text-secondary">Modelo inicial, não uma regra rígida. Se essenciais e parcelas já superam 50%, ajuste temporariamente os percentuais e priorize moradia, alimentação, serviços básicos e dívidas caras.</p>')+
+    finiaCard('3 regras simples','<ol><li>Ao receber, separe primeiro contas essenciais e parcelas mínimas.</li><li>Use o teto de lazer semanal: '+finiaMoeda(lazer/4.33)+' por semana; compras fora do plano esperam 24 horas.</li><li>Faça uma revisão de 10 minutos por semana: saldo, gastos da semana e próxima conta a vencer.</li></ol>');
+}
+function finiaInvestimentos(b) {
+  const essenciais=b.renda*.5, desejos=b.renda*.3, futuro=b.renda*.2;
+  const capacidade=Math.max(0,Math.min(futuro,b.renda-b.gastoMensal));
+  const passos=['Mês 1: registrar todas as movimentações e calcular custo de vida real.','Mês 2: organizar vencimentos e eliminar tarifas evitáveis.','Mês 3: montar reserva inicial de um mês de despesas essenciais.','Mês 4: priorizar quitação de cartão rotativo e cheque especial.','Mês 5: automatizar transferência mensal para a reserva.','Mês 6: buscar reserva equivalente a 2 meses de essenciais.','Mês 7: estudar liquidez, risco, CDI e Tesouro Selic.','Mês 8: comparar instituições, taxas e custos antes de investir.','Mês 9: definir objetivos e prazos para cada valor investido.','Mês 10: estudar diversificação sem concentrar tudo em um ativo.','Mês 11: revisar aportes, reserva e dívidas com dados atualizados.','Mês 12: formalizar uma rotina mensal de aportes e revisão.'];
+  return finiaCard('Capacidade mensal estimada','<p>Referência 50/30/20 para renda de '+finiaMoeda(b.renda)+': futuro/dívidas '+finiaMoeda(futuro)+'. Gastos mensais observados '+finiaMoeda(b.gastoMensal)+'.</p><h3 class="text-success">'+finiaMoeda(capacidade)+'/mês</h3><p class="small text-secondary">Teto indicativo, limitado ao valor de 20% da renda e ao saldo após os gastos registrados. As parcelas só entram nesta conta se também estiverem lançadas como despesas; confirme se não faltam pagamentos no histórico. Se houver dívida rotativa, priorize quitá-la antes de investimentos de risco. Construa reserva líquida antes de buscar rentabilidade.</p>')+
+    finiaCard('Plano progressivo de 12 meses','<ol>'+passos.map(function(p){return '<li class="mb-1">'+p+'</li>';}).join('')+'</ol><p><strong>Único passo desta semana:</strong> registrar/confirmar todos os gastos e conferir o saldo e a taxa do cartão e do cheque especial. Isso define a ordem correta dos próximos passos.</p>');
+}
+function executarAnaliseFinIA(etapa) {
+  const alvo=document.getElementById('finia-resultado');
+  if(!alvo) return;
+  const b=finiaPainelBase();
+  let html='';
+  if(etapa==='raio_x'||etapa==='completo') html+=finiaRaioX(b);
+  if(etapa==='vazamentos'||etapa==='completo') html+=finiaVazamentos(b);
+  if(etapa==='dividas'||etapa==='completo') html+=finiaDividas();
+  if(etapa==='orcamento'||etapa==='completo') html+=finiaOrcamento(b);
+  if(etapa==='investimentos'||etapa==='completo') html+=finiaInvestimentos(b);
+  alvo.innerHTML=html;
+  alvo.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
 function enviarChat(msg) {
+  // Vincula a mensagem à sessão que a recebeu. Um callback atrasado nunca
+  // pode ler ou gravar dados depois de bloquear/trocar a conta.
+  const contaDaMensagem = contaAtiva;
+  const chaveDaMensagem = chaveMestraAtual;
+  if (!contaDaMensagem || !chaveDaMensagem) return;
+
   const caixa = document.getElementById('caixa-chat');
   const bUser = document.createElement('div'); bUser.className = 'balao user'; bUser.innerText = msg; caixa.appendChild(bUser); caixa.scrollTop = caixa.scrollHeight;
 
-  setTimeout(() => {
+  setTimeout(async () => {
+    if (contaAtiva !== contaDaMensagem || chaveMestraAtual !== chaveDaMensagem) return;
+
     const bIA = document.createElement('div'); bIA.className = 'balao ia';
     const lancamento = parseLancamentoNLP(msg);
     if (lancamento) {
-      transacoes.push({ id: Date.now(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
-      salvarTransacoes(); atualizarTudo();
+      const anteriores = transacoes.slice();
+      transacoes.push({ id: gerarIdUnico(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
+      const salvo = await salvarTransacoes();
+      if (contaAtiva !== contaDaMensagem || chaveMestraAtual !== chaveDaMensagem) return;
+      if (!salvo) {
+        transacoes = anteriores;
+        atualizarTudo();
+        bIA.innerText = 'Não consegui salvar esse lançamento no cofre. Nenhum dado foi confirmado; tente novamente.';
+        caixa.appendChild(bIA); caixa.scrollTop = caixa.scrollHeight; return;
+      }
+      atualizarTudo();
       bIA.innerText = `✅ Lançamento registrado automaticamente pela IA:\n\n• Tipo: ${lancamento.tipo === 'ganho' ? 'Ganho' : 'Gasto'}\n• Valor: ${formatarMoeda(lancamento.valor)}\n• Categoria: ${lancamento.categoria}${lancamento.conta ? `\n• Conta: ${lancamento.conta}` : ''}\n• Data: ${lancamento.data.split('-').reverse().join('/')}\n\nJá atualizei sua tabela e seu resumo geral.`;
       caixa.appendChild(bIA); caixa.scrollTop = caixa.scrollHeight; return;
     }
@@ -2583,10 +3327,10 @@ function atualizarTudo() {
   tBody.innerHTML = transacoes.length === 0 ? '<tr><td colspan="7" class="text-center text-secondary">Nenhum ganho ou gasto registrado ainda.</td></tr>' : '';
   transacoes.slice().reverse().forEach(t => {
     tBody.innerHTML += `<tr>
-      <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${t.tipo.toUpperCase()}</span></td>
-      <td class="fw-medium">${t.desc}</td><td>${t.categoria}</td><td><span class="text-secondary" style="font-size:.8rem;">${t.conta || '—'}</span></td><td>${t.data.split('-').reverse().join('/')}</td>
+      <td><span class="badge" style="background:${t.tipo === 'ganho' ? 'rgba(0,255,171,.15)' : 'rgba(255,45,120,.15)'}; color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'}; border:1px solid ${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${finiaEscapar(String(t.tipo || ''))}</span></td>
+      <td class="fw-medium">${finiaEscapar(t.desc)}</td><td>${finiaEscapar(t.categoria)}</td><td><span class="text-secondary" style="font-size:.8rem;">${finiaEscapar(t.conta || '—')}</span></td><td>${finiaEscapar(String(t.data || '').split('-').reverse().join('/'))}</td>
       <td class="fw-bold" style="color:${t.tipo === 'ganho' ? 'var(--green)' : 'var(--pink)'};">${formatarMoeda(t.valor)}</td>
-      <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${t.id})"><i class="bi bi-trash"></i></button></td>
+      <td><button class="btn btn-sm btn-outline-danger p-1" onclick="deletarTransacao(${finiaIdSeguro(t.id)})"><i class="bi bi-trash"></i></button></td>
     </tr>`;
   });
 
@@ -2634,10 +3378,16 @@ function renderizarGrafico() {
 /* ==================================================================
    VALOR DO TEMPO / IMPULSO DE COMPRA
    ================================================================== */
-document.getElementById('form-valor-hora').addEventListener('submit', (e) => {
+document.getElementById('form-valor-hora').addEventListener('submit', async (e) => {
   e.preventDefault();
-  valorHora = parseFloat(document.getElementById('h-salario').value) / parseFloat(document.getElementById('h-horas').value);
-  salvar('valor_hora', valorHora);
+  const anterior = valorHora;
+  const tentativa = parseFloat(document.getElementById('h-salario').value) / parseFloat(document.getElementById('h-horas').value);
+  if (!Number.isFinite(tentativa) || tentativa <= 0) { alert('Informe salário e horas válidos para calcular o valor da sua hora.'); return; }
+  valorHora = tentativa;
+  if (!(await salvar('valor_hora', valorHora))) {
+    if (valorHora === tentativa) valorHora = anterior;
+    return;
+  }
   document.getElementById('resultado-valor-hora').innerHTML = `<span style="color:var(--green);" class="fw-bold">A sua hora de trabalho vale: ${formatarMoeda(valorHora)}</span>`;
 });
 function calcularCustoEmHoras() {
@@ -2649,10 +3399,18 @@ function calcularCustoEmHoras() {
 /* ==================================================================
    COFRE
    ================================================================== */
-document.getElementById('form-gasto-evitado').addEventListener('submit', (e) => {
+document.getElementById('form-gasto-evitado').addEventListener('submit', async (e) => {
   e.preventDefault();
-  cofreTotal += parseFloat(document.getElementById('c-valor').value);
-  salvar('cofre_total', cofreTotal);
+  const anterior = cofreTotal;
+  const valor = parseFloat(document.getElementById('c-valor').value);
+  if (!Number.isFinite(valor) || valor <= 0) return;
+  cofreTotal += valor;
+  const tentativa = cofreTotal;
+  if (!(await salvar('cofre_total', cofreTotal))) {
+    if (cofreTotal === tentativa) cofreTotal = anterior;
+    atualizarTudo();
+    return;
+  }
   document.getElementById('form-gasto-evitado').reset();
   atualizarTudo();
 });

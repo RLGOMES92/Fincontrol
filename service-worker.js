@@ -12,7 +12,7 @@
    Ao publicar uma nova versão do app, aumente CACHE_VERSION para que
    os usuários recebam os arquivos atualizados.
    ================================================================== */
-const CACHE_VERSION = 'fincontrol-v1';
+const CACHE_VERSION = 'fincontrol-v3';
 const ARQUIVOS_ESSENCIAIS = [
   './',
   './index.html',
@@ -25,9 +25,10 @@ const ARQUIVOS_ESSENCIAIS = [
 
 self.addEventListener('install', (evento) => {
   evento.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(ARQUIVOS_ESSENCIAIS)).catch((e) => console.warn('Pré-cache parcial:', e))
+    caches.open(CACHE_VERSION)
+      .then((cache) => cache.addAll(ARQUIVOS_ESSENCIAIS))
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (evento) => {
@@ -40,7 +41,24 @@ self.addEventListener('activate', (evento) => {
 });
 
 self.addEventListener('fetch', (evento) => {
-  if (evento.request.method !== 'GET') return; // nunca cacheia POST/PUT (ex: uploads ao Google Drive)
+  if (evento.request.method !== 'GET') return;
+
+  // Nunca intercepta recursos externos nem requisições autenticadas.
+  // Em especial, respostas do Google Drive (backups) não devem entrar no cache
+  // do app shell, mesmo que a resposta seja HTTP 200.
+  const url = new URL(evento.request.url);
+  const recursoLocal = url.origin === self.location.origin;
+  // Apenas CDNs públicos de arquivos estáticos usados pela interface.
+  // Não inclui endpoints de API, OAuth ou Google Drive.
+  const cdnEstaticoPermitido = [
+    'https://cdn.jsdelivr.net',
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com'
+  ].includes(url.origin) && ['script', 'style', 'font'].includes(evento.request.destination);
+
+  if ((!recursoLocal && !cdnEstaticoPermitido) ||
+      evento.request.headers.has('Authorization') ||
+      evento.request.cache === 'no-store') return;
 
   evento.respondWith(
     caches.open(CACHE_VERSION).then(async (cache) => {
