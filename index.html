@@ -1070,6 +1070,8 @@ db.version(1).stores({
 let chaveMestraAtual = null;  // CryptoKey em memória — nunca persistida
 let contaAtiva = null;        // e-mail da conta atualmente desbloqueada
 let autenticacaoEmAndamento = false; // impede submits concorrentes de criação/desbloqueio
+let tentativasDesbloqueioFalhas = 0;
+let bloqueioDesbloqueioAte = 0;
 
 function bufferParaBase64(buffer) { return btoa(String.fromCharCode(...new Uint8Array(buffer))); }
 function base64ParaBuffer(base64) { return Uint8Array.from(atob(base64), c => c.charCodeAt(0)); }
@@ -1267,6 +1269,36 @@ function formatarMoeda(valor, comCentavos = false) {
   return 'R$ ' + Math.round(v).toLocaleString('pt-BR');
 }
 
+function gerarIdUnico() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + '-' + Math.floor(Math.random() * 1e9).toString(36);
+}
+function validarDataISO(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str || '');
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(y, mo, 0).getDate();
+}
+function validarMesISO(str) {
+  const m = /^(\d{4})-(\d{2})$/.exec(str || '');
+  return !!m && Number(m[2]) >= 1 && Number(m[2]) <= 12;
+}
+function parseLinhaCSV(linha, delimitador) {
+  const campos = [];
+  let atual = '', entreAspas = false;
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i];
+    if (c === '"') {
+      if (entreAspas && linha[i + 1] === '"') { atual += '"'; i++; }
+      else entreAspas = !entreAspas;
+    } else if (c === delimitador && !entreAspas) { campos.push(atual.trim()); atual = ''; }
+    else atual += c;
+  }
+  campos.push(atual.trim());
+  return campos;
+}
+
 const NOMES_MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 function chaveMesAtual() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
 function chaveMes(date) { return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'); }
@@ -1391,6 +1423,16 @@ function validarPacoteBackupCifrado(pacote) {
 }
 async function restaurarPacoteBackupCifrado(pacote, sessaoEsperada = { conta: contaAtiva, chave: chaveMestraAtual }) {
   if (!validarPacoteBackupCifrado(pacote)) throw new Error('Backup cifrado inválido ou com registros de outra conta.');
+  // Prova que a senha atual decifra o backup ANTES de substituir qualquer dado.
+  let chaveBackup = chaveSessao;
+  try { await descriptografarValor(pacote.conta.verificacao, chaveSessao); }
+  catch (_) {
+    const senhaBackup = prompt('Este backup foi criado com outra senha mestra. Digite a senha mestra do backup para validá-lo (ou cancele para abortar sem alterar nada):');
+    if (senhaBackup === null) throw new Error('Restauração cancelada. Nenhum dado foi substituído.');
+    const saltBackup = base64ParaBuffer(pacote.conta.salt);
+    chaveBackup = await derivarChave(senhaBackup, saltBackup);
+    await descriptografarValor(pacote.conta.verificacao, chaveBackup);
+  }
 
   // A restauração pode substituir uma conta existente. Vincula a operação
   // à sessão que a iniciou e aborta a transação se houver troca/bloqueio.
@@ -1705,9 +1747,10 @@ async function restaurarBackupDoDrive(idArquivo) {
 document.getElementById('form-transacao').addEventListener('submit', (e) => {
   e.preventDefault();
   const novaTransacao = {
-    id: Date.now(), tipo: document.getElementById('t-tipo').value, valor: parseFloat(document.getElementById('t-valor').value),
-    categoria: document.getElementById('t-categoria').value, data: document.getElementById('t-data').value, desc: document.getElementById('t-desc').value
+    id: gerarIdUnico(), tipo: document.getElementById('t-tipo').value, valor: parseFloat(document.getElementById('t-valor').value),
+    categoria: document.getElementById('t-categoria').value, data: document.getElementById('t-data').value, desc: (document.getElementById('t-desc').value || '').trim()
   };
+  if (!Number.isFinite(novaTransacao.valor) || novaTransacao.valor <= 0 || novaTransacao.valor > 1e9 || !validarDataISO(novaTransacao.data) || !['Salário','Alimentação','Moradia','Transporte','Lazer','Outros'].includes(novaTransacao.categoria) || novaTransacao.desc.length > 200) { alert('Informe um valor maior que zero (até 1 bilhão), uma data válida e uma descrição de até 200 caracteres.'); return; }
   const finalizarLancamento = async () => {
     const anteriores = transacoes.slice();
     transacoes.push(novaTransacao);
@@ -1736,10 +1779,10 @@ async function deletarTransacao(id){
 async function salvarTransacoes(){ return salvar('transacoes', transacoes); }
 function calcularSaldoAtual() { let g=0,s=0; transacoes.forEach(t => t.tipo==='ganho' ? g+=t.valor : s+=t.valor); return g-s; }
 function calcularRendaMediaMensal() {
-  const ganhos = transacoes.filter(t => t.tipo === 'ganho');
+  const inicio = new Date(); inicio.setDate(inicio.getDate() - 89); inicio.setHours(0,0,0,0);
+  const ganhos = transacoes.filter(t => t.tipo === 'ganho' && /^\d{4}-\d{2}-\d{2}$/.test(t.data || '') && new Date(t.data + 'T00:00:00') >= inicio);
   if (ganhos.length === 0) return potes.renda || 0;
-  const meses = new Set(ganhos.map(t => t.data.slice(0, 7)));
-  return ganhos.reduce((s, t) => s + t.valor, 0) / Math.max(meses.size, 1);
+  return ganhos.reduce((s, t) => s + t.valor, 0) / (90 / 30.4375);
 }
 function ehCompraDeAltoValor(valor) {
   const renda = calcularRendaMediaMensal(); const saldo = calcularSaldoAtual();
@@ -1868,7 +1911,7 @@ document.getElementById('form-divida').addEventListener('submit', (e) => {
 
   const finalizarDivida = async () => {
     const anteriores = dividas.map(d => ({ ...d }));
-    dividas.push({ id: Date.now(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros, taxaJurosInformada });
+    dividas.push({ id: gerarIdUnico(), nome, categoria, valor: total, parcelas, parcelasPagas: 0, valorParcela, mesInicio, taxaJuros, taxaJurosInformada });
     if (!(await salvar('dividas', dividas))) {
       dividas = anteriores;
       atualizarTudo();
@@ -1897,7 +1940,9 @@ async function pagarParcela(id) {
   const nomeGastoDigitado = prompt("Escreva o nome/descrição para este gasto da parcela:", nomeSugestao);
   if (nomeGastoDigitado === null) return;
   divida.parcelasPagas++;
-  transacoes.push({ id: Date.now(), tipo: 'gasto', valor: divida.valorParcela, categoria: 'Outros', data: new Date().toISOString().split('T')[0], desc: nomeGastoDigitado.trim() || nomeSugestao });
+  const mesParcela = somarMeses(divida.mesInicio, divida.parcelasPagas);
+  const dataParcela = mesParcela + '-05';
+  transacoes.push({ id: gerarIdUnico(), tipo: 'gasto', valor: divida.valorParcela, categoria: divida.categoria || 'Outros', data: dataParcela, desc: nomeGastoDigitado.trim() || nomeSugestao });
   if (!(await salvarLote([{ base: 'transacoes', valor: transacoes }, { base: 'dividas', valor: dividas }]))) {
     dividas = dividasAnteriores;
     transacoes = transacoesAnteriores;
@@ -1972,43 +2017,9 @@ async function editarTaxaJuros(id) {
    mínima "roda" como dinheiro extra para a próxima da fila —
    esse é o efeito clássico da bola de neve rolando ladeira abaixo.
    ================================================================== */
-function simularQuitacao(dividasAtivas, valorExtraMensal, estrategia) {
-  let saldos = dividasAtivas.map(d => ({
-    nome: d.nome,
-    saldo: d.valorParcela * (d.parcelas - d.parcelasPagas),
-    parcelaMinima: d.valorParcela,
-    taxaMensal: (d.taxaJuros || 0) / 100
-  }));
-
-  let mes = 0, jurosTotalPago = 0;
-  const MAX_MESES = 600; // trava de segurança contra loop infinito quando o valor extra não é suficiente
-
-  while (saldos.some(d => d.saldo > 0.01) && mes < MAX_MESES) {
-    mes++;
-
-    // 1. Aplica juros do mês sobre o saldo ainda devido de cada dívida ativa
-    saldos.forEach(d => { if (d.saldo > 0.01) { const juros = d.saldo * d.taxaMensal; d.saldo += juros; jurosTotalPago += juros; } });
-
-    // 2. Paga a parcela mínima de todas as dívidas ainda ativas
-    saldos.forEach(d => { if (d.saldo > 0.01) d.saldo -= Math.min(d.parcelaMinima, d.saldo); });
-
-    // 3. "Bônus" acumulado = soma das parcelas mínimas de tudo que já foi quitado até agora
-    const extraAcumulado = saldos.filter(d => d.saldo <= 0.01).reduce((s, d) => s + d.parcelaMinima, 0);
-
-    // 4. Direciona o extra mensal + o bônus acumulado para a dívida-alvo da estratégia escolhida
-    const ordenadas = saldos.filter(d => d.saldo > 0.01)
-      .sort((a, b) => estrategia === 'avalanche' ? b.taxaMensal - a.taxaMensal : a.saldo - b.saldo);
-    let disponivel = valorExtraMensal + extraAcumulado;
-    for (const d of ordenadas) {
-      if (disponivel <= 0) break;
-      const pagamento = Math.min(disponivel, d.saldo);
-      d.saldo -= pagamento;
-      disponivel -= pagamento;
-    }
-  }
-
-  return { meses: mes, jurosTotalPago, estourouLimite: mes >= MAX_MESES };
-}
+/* simularQuitacao() removido em 2026-12-04: código morto, nunca chamado,
+   e reaplicava juros (taxa || 0) sobre parcelas contratuais. O comparador
+   (compararEstrategiasQuitacao) ordena dívidas sem simular prazo/economia. */
 
 function compararEstrategiasQuitacao() {
   const ativas = dividas.filter(d => Number(d.parcelasPagas) < Number(d.parcelas));
@@ -2093,11 +2104,13 @@ function renderizarGraficoProjecao() {
   for (let i = 0; i < 12; i++) {
     const chave = somarMeses(chaveMesAtual(), i);
     let total = 0;
-    dividasAtivas.forEach(d => { const restantes = d.parcelas - d.parcelasPagas; if (i < restantes) total += d.valorParcela; });
+    dividasAtivas.forEach(d => { const restantes = d.parcelas - d.parcelasPagas; const inicio = Math.max(0, diferencaMeses(chaveMesAtual(), d.mesInicio)); if (i >= inicio && i < inicio + restantes) total += d.valorParcela; });
     fundos.forEach(f => {
       const mesesRestantes = Math.max(1, diferencaMeses(chaveMesAtual(), f.mesVencimento));
       const restante = Math.max(0, f.valorTotal - (f.valorGuardado || 0));
-      if (restante > 0 && diferencaMeses(chaveMesAtual(), f.mesVencimento) >= i && i <= mesesRestantes - 1) total += restante / mesesRestantes;
+      if (restante <= 0) return;
+      if (diferencaMeses(chaveMesAtual(), f.mesVencimento) < 0) { if (i === 0) total += restante; return; }
+      if (diferencaMeses(chaveMesAtual(), f.mesVencimento) >= i && i <= mesesRestantes - 1) total += restante / mesesRestantes;
     });
     meses.push(NOMES_MESES[parseInt(chave.split('-')[1]) - 1].slice(0,3) + '/' + chave.split('-')[0].slice(2));
     valores.push(Math.round(total));
@@ -2120,7 +2133,7 @@ function renderizarGraficoProjecao() {
 /* ==================================================================
    🗂️ MÉTODO DOS POTES (ENVELOPES / ORÇAMENTO BASE ZERO)
    ================================================================== */
-function inicializarPotesForm() { document.getElementById('pote-renda').value = potes.renda || ''; renderizarPotesLista(); }
+function inicializarPotesForm() { document.getElementById('pote-renda').value = privacidadeAtiva ? '' : (potes.renda || ''); renderizarPotesLista(); }
 async function salvarRendaPotes() {
   const anterior = { ...potes };
   potes.renda = parseFloat(document.getElementById('pote-renda').value) || 0;
@@ -2143,7 +2156,7 @@ function renderizarPotesLista() {
         <div class="pote-icone" style="background:${p.cor}22; color:${p.cor};"><i class="bi ${p.icone}"></i></div>
         <div class="flex-fill"><div class="pote-nome">${p.nome}</div><div class="pote-percentual">${pct}% da renda</div></div>
       </div>
-      <input type="number" class="form-control" value="${valor || ''}" placeholder="0,00" oninput="atualizarValorPote('${p.chave}', this.value)">
+      <input type="number" class="form-control" value="${privacidadeAtiva ? '' : (valor || '')}" placeholder="${privacidadeAtiva ? '••••••' : '0,00'}" oninput="atualizarValorPote('${p.chave}', this.value)">
     </div>`;
   }).join('');
 }
@@ -2153,11 +2166,10 @@ async function atualizarValorPote(chave, valor) {
   potes[chave] = parseFloat(valor) || 0;
   const tentativa = { ...potes };
   if (!(await salvarPotes()) && JSON.stringify(potes) === JSON.stringify(tentativa)) potes = anterior;
-  atualizarPotesUI();
+  atualizarResumoPotes();
 }
 
-function atualizarPotesUI() {
-  renderizarPotesLista();
+function atualizarResumoPotes() {
   const alocado = DEFINICAO_POTES.reduce((s, p) => s + (potes[p.chave] || 0), 0);
   const sobra = (potes.renda || 0) - alocado;
   const widget = document.getElementById('widget-sobra-potes');
@@ -2171,6 +2183,10 @@ function atualizarPotesUI() {
   }
 
   renderizarGraficoPotes(alocado);
+}
+function atualizarPotesUI() {
+  renderizarPotesLista();
+  atualizarResumoPotes();
 }
 
 function renderizarGraficoPotes(alocado) {
@@ -2194,7 +2210,7 @@ function renderizarGraficoPotes(alocado) {
    🛟 RESERVA DE EMERGÊNCIA — PAGUE-SE PRIMEIRO
    ================================================================== */
 function inicializarReservaForm() {
-  document.getElementById('reserva-custo-fixo').value = reserva.custoFixoMensal || '';
+  document.getElementById('reserva-custo-fixo').value = privacidadeAtiva ? '' : (reserva.custoFixoMensal || '');
   document.getElementById('reserva-meta-meses').value = reserva.metaMeses || 6;
 }
 async function salvarMetaReserva() {
@@ -2258,9 +2274,10 @@ function atualizarReservaUI() {
    ================================================================== */
 document.getElementById('form-fundo').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!document.getElementById('f-nome').value.trim() || !Number.isFinite(parseFloat(document.getElementById('f-valor').value)) || parseFloat(document.getElementById('f-valor').value) <= 0 || !validarMesISO(document.getElementById('f-mes-vencimento').value)) { alert('Informe um nome, um valor maior que zero e um mês de vencimento válido.'); return; }
   const anteriores = fundos.map(f => ({ ...f }));
   fundos.push({
-    id: Date.now(), nome: document.getElementById('f-nome').value,
+    id: gerarIdUnico(), nome: document.getElementById('f-nome').value,
     valorTotal: parseFloat(document.getElementById('f-valor').value),
     mesVencimento: document.getElementById('f-mes-vencimento').value,
     valorGuardado: 0
@@ -2386,8 +2403,8 @@ async function concluirCheckin() {
   const hojeISO = new Date().toISOString().split('T')[0];
   const transacoesAnteriores = transacoes.slice();
   const novasTransacoes = transacoes.slice();
-  if (entrada > 0) novasTransacoes.push({ id: Date.now(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
-  if (saida > 0) novasTransacoes.push({ id: Date.now() + 1, tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
+  if (entrada > 0) novasTransacoes.push({ id: gerarIdUnico(), tipo: 'ganho', valor: entrada, categoria: 'Salário', data: hojeISO, desc: 'Entrada da semana (Check-in)' });
+  if (saida > 0) novasTransacoes.push({ id: gerarIdUnico(), tipo: 'gasto', valor: saida, categoria: 'Outros', data: hojeISO, desc: 'Saída da semana (Check-in)' });
   const lote = [{ base: 'checkin_ultimo', valor: hojeISO }];
   if (entrada > 0 || saida > 0) lote.push({ base: 'transacoes', valor: novasTransacoes });
   if (!(await salvarLote(lote))) {
@@ -2534,7 +2551,7 @@ function inicializarFormularioCriarConta() {
       const senha = document.getElementById('criar-senha').value;
       const senhaConfirma = document.getElementById('criar-senha-confirma').value;
 
-      if (!nome || !email || senha.length < 6) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 6 caracteres.'); return; }
+      if (!nome || !email || senha.length < 10) { mostrarErroBloqueio('Preencha nome, e-mail e uma senha mestra com pelo menos 10 caracteres.'); return; }
       if (senha !== senhaConfirma) { mostrarErroBloqueio('As senhas digitadas não conferem.'); return; }
       if (await db.contas.get(email)) { mostrarErroBloqueio('Já existe uma conta com este e-mail neste navegador. Escolha-a na tela anterior.'); return; }
 
@@ -2577,6 +2594,7 @@ function inicializarFormularioDesbloquear() {
       const conta = await db.contas.get(email);
       if (!conta) { mostrarErroBloqueio('Conta não encontrada.'); return; }
 
+      if (Date.now() < bloqueioDesbloqueioAte) { mostrarErroBloqueio('Muitas tentativas. Aguarde ' + Math.ceil((bloqueioDesbloqueioAte - Date.now()) / 1000) + ' segundos.'); return; }
       const salt = base64ParaBuffer(conta.salt);
       const chaveTentativa = await derivarChave(senha, salt);
       chaveMestraAtual = chaveTentativa;
@@ -2585,10 +2603,13 @@ function inicializarFormularioDesbloquear() {
         if (resultado.marca !== 'FINCONTROL_OK') throw new Error('marca inválida');
       } catch (erro) {
         chaveMestraAtual = chaveAnterior;
-        mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
+        tentativasDesbloqueioFalhas++;
+        if (tentativasDesbloqueioFalhas >= 5) { bloqueioDesbloqueioAte = Date.now() + 30000; tentativasDesbloqueioFalhas = 0; mostrarErroBloqueio('Muitas tentativas. Aguarde 30 segundos.'); }
+        else mostrarErroBloqueio('Senha mestra incorreta. Lembre-se: sem ela, não há como recuperar os dados.');
         return;
       }
       contaAtiva = email;
+      tentativasDesbloqueioFalhas = 0; bloqueioDesbloqueioAte = 0;
       if (localStorage.getItem('f_migracao_pendente_email') === email &&
           !(await migrarDadosAntigosParaContaAtual())) {
         chaveMestraAtual = null;
@@ -2697,7 +2718,7 @@ const PALAVRAS_GANHO = ['recebi','ganhei','entrou','caiu','faturei','vendi'];
 const MAPA_CATEGORIAS = {
   uber: 'Transporte', '99': 'Transporte', taxi: 'Transporte', gasolina: 'Transporte', combustível: 'Transporte', combustivel: 'Transporte', onibus: 'Transporte', ônibus: 'Transporte', metro: 'Transporte', metrô: 'Transporte', estacionamento: 'Transporte', pedágio: 'Transporte', pedagio: 'Transporte',
   mercado: 'Alimentação', ifood: 'Alimentação', restaurante: 'Alimentação', lanche: 'Alimentação', supermercado: 'Alimentação', padaria: 'Alimentação', almoço: 'Alimentação', almoco: 'Alimentação', jantar: 'Alimentação',
-  aluguel: 'Moradia', luz: 'Moradia', água: 'Moradia', agua: 'Moradia', internet: 'Moradia', condominio: 'Moradia', condomínio: 'Moradia', 'conta de': 'Moradia',
+  aluguel: 'Moradia', luz: 'Moradia', água: 'Moradia', agua: 'Moradia', internet: 'Moradia', condominio: 'Moradia', condomínio: 'Moradia', 'conta de': 'Moradia', gás: 'Moradia', gas: 'Moradia',
   cinema: 'Lazer', show: 'Lazer', viagem: 'Lazer', jogo: 'Lazer', streaming: 'Lazer', festa: 'Lazer',
   salário: 'Salário', salario: 'Salário', pagamento: 'Salário', freela: 'Salário', freelance: 'Salário', cliente: 'Salário'
 };
@@ -2825,6 +2846,7 @@ function parseOFX(texto) {
     const memo = pegar('MEMO') || pegar('NAME') || 'Transação importada';
     if (!dtPosted || isNaN(trnAmt)) return;
     const dataISO = `${dtPosted.slice(0,4)}-${dtPosted.slice(4,6)}-${dtPosted.slice(6,8)}`;
+    if (!validarDataISO(dataISO)) return;
     const tipo = trnAmt < 0 ? 'gasto' : 'ganho';
     linhas.push({
       data: dataISO, valor: Math.abs(trnAmt), tipo, desc: memo,
@@ -2846,7 +2868,7 @@ function parseCSVComDeteccaoAutomatica(texto) {
   const linhasBrutas = texto.split(/\r?\n/).filter(l => l.trim() !== '');
   if (linhasBrutas.length < 2) { alert('Arquivo CSV vazio ou em formato não reconhecido.'); return; }
   const delimitador = detectarDelimitador(linhasBrutas[0]);
-  const cabecalho = linhasBrutas[0].split(delimitador).map(c => normalizarTexto(c.trim()));
+  const cabecalho = parseLinhaCSV(linhasBrutas[0], delimitador).map(c => normalizarTexto(c.trim()));
 
   const idxData = cabecalho.findIndex(c => c.includes('data') || c.includes('date'));
   const idxDesc = cabecalho.findIndex(c => c.includes('histor') || c.includes('descri') || c.includes('memo') || c.includes('lancamento') || c.includes('name'));
@@ -2885,7 +2907,7 @@ function reprocessarComMapeamentoManual() {
 function converterLinhasCSV(linhasBrutas, delimitador, idxData, idxDesc, idxValor) {
   const linhas = [];
   for (let i = 1; i < linhasBrutas.length; i++) {
-    const colunas = linhasBrutas[i].split(delimitador).map(c => c.trim().replace(/^"|"$/g, ''));
+    const colunas = parseLinhaCSV(linhasBrutas[i], delimitador);
     if (colunas.length <= Math.max(idxData, idxDesc, idxValor)) continue;
 
     const dataISO = converterDataFlexivel(colunas[idxData]);
@@ -2906,18 +2928,26 @@ function converterLinhasCSV(linhasBrutas, delimitador, idxData, idxDesc, idxValo
 
 function converterDataFlexivel(str) {
   str = (str || '').trim();
+  let iso = null;
   let m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);              // AAAA-MM-DD
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);             // DD/MM/AAAA
-  if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
-  m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);            // DD/MM/AA
-  if (m) return `20${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
-  return null;
+  if (m) iso = `${m[1]}-${m[2]}-${m[3]}`;
+  else {
+    m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);             // DD/MM/AAAA
+    if (m) iso = `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    else {
+      m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);            // DD/MM/AA
+      if (m) iso = `20${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    }
+  }
+  return iso && validarDataISO(iso) ? iso : null;
 }
 function parseValorBrasileiroOuInternacional(str) {
-  str = str.trim();
-  if (/,\d{1,2}$/.test(str)) return parseFloat(str.replace(/\./g, '').replace(',', '.')); // 1.234,56
-  return parseFloat(str);                                                                  // 1234.56
+  str = (str || '').trim();
+  const negativo = /^\(.*\)$/.test(str);
+  str = str.replace(/[()]/g, '');
+  if (/,\d{1,2}$/.test(str)) { const v = parseFloat(str.replace(/\./g, '').replace(',', '.')); return negativo ? -Math.abs(v) : v; }
+  const v = parseFloat(str);
+  return negativo ? -Math.abs(v) : v;
 }
 
 /* --- Prévia + confirmação de importação --- */
@@ -2926,10 +2956,13 @@ function exibirPreviewExtrato(linhas) {
   if (linhas.length === 0) { alert('Não encontrei nenhuma transação válida neste arquivo.'); return; }
 
   const fingerprintsExistentes = new Set(transacoes.map(t => fingerprintTransacao(t.data, t.tipo === 'gasto' ? -t.valor : t.valor, t.desc)));
-  previewExtratoAtual = linhas.map(l => ({
-    ...l,
-    duplicata: chavesImportadas.includes(l.idUnico) || fingerprintsExistentes.has(fingerprintTransacao(l.data, l.tipo === 'gasto' ? -l.valor : l.valor, l.desc))
-  }));
+  const vistosNoPreview = new Set();
+  previewExtratoAtual = linhas.map(l => {
+    const fp = fingerprintTransacao(l.data, l.tipo === 'gasto' ? -l.valor : l.valor, l.desc);
+    const duplicata = chavesImportadas.includes(l.idUnico) || fingerprintsExistentes.has(fp) || vistosNoPreview.has(fp);
+    vistosNoPreview.add(fp);
+    return { ...l, duplicata };
+  });
 
   const CATEGORIAS_DISPONIVEIS = ['Salário','Alimentação','Moradia','Transporte','Lazer','Outros'];
   const corpo = document.getElementById('tabela-preview-extrato');
@@ -2958,7 +2991,7 @@ async function confirmarImportacaoExtrato() {
   previewExtratoAtual.forEach((l, i) => {
     if (!document.getElementById('preview-check-' + i).checked) return;
     const categoriaEscolhida = document.getElementById('preview-cat-' + i).value;
-    novasTransacoes.push({ id: Date.now() + i, tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
+    novasTransacoes.push({ id: gerarIdUnico(), tipo: l.tipo, valor: l.valor, categoria: categoriaEscolhida, data: l.data, desc: l.desc, conta: 'Extrato Importado' });
     novasChaves.push(l.idUnico);
     importadas++;
   });
@@ -2994,7 +3027,7 @@ function calcularPrevisaoPreditiva() {
   const gastoProjetadoMes = mediaDiariaGasto * diasNoMes;
   const dividasAtivas = dividas.filter(d => d.parcelasPagas < d.parcelas);
   const compromissosFixos = dividasAtivas.reduce((s, d) => s + d.valorParcela, 0);
-  const saldoProjetado = ganhosMes - gastoProjetadoMes;
+  const saldoProjetado = ganhosMes - gastoProjetadoMes - compromissosFixos;
   const trechoCompromissos = compromissosFixos > 0 ? ` Além disso, você já tem ${formatarMoeda(compromissosFixos)}/mês comprometidos em parcelas fixas.` : '';
 
   const texto = saldoProjetado >= 0
@@ -3083,7 +3116,7 @@ function finiaCategorias(lancamentos) {
   const normalizar=function(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();};
   const categoriaExplicita={
     'moradia':0,'moradia e contas':0,'casa':0,'contas':0,'alimentacao':1,'transporte':2,
-    'saude':3,'educacao':3,'saude e educacao':3,'lazer':4,'diversos':4,'outros':4
+    'saude':3,'educacao':3,'saude e educacao':3,'lazer':4,'diversos':4
   };
   const regras=[
     {i:0,re:/\b(moradia|aluguel|condominio|agua|luz|energia|gas(?!olina)|internet|telefone|casa)\b/},
@@ -3243,7 +3276,7 @@ function enviarChat(msg) {
     const lancamento = parseLancamentoNLP(msg);
     if (lancamento) {
       const anteriores = transacoes.slice();
-      transacoes.push({ id: Date.now(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
+      transacoes.push({ id: gerarIdUnico(), tipo: lancamento.tipo, valor: lancamento.valor, categoria: lancamento.categoria, data: lancamento.data, desc: lancamento.desc, conta: lancamento.conta });
       const salvo = await salvarTransacoes();
       if (contaAtiva !== contaDaMensagem || chaveMestraAtual !== chaveDaMensagem) return;
       if (!salvo) {
