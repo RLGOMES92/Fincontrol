@@ -2946,6 +2946,7 @@ function parseValorBrasileiroOuInternacional(str) {
   const negativo = /^\(.*\)$/.test(str);
   str = str.replace(/[()]/g, '');
   if (/,\d{1,2}$/.test(str)) { const v = parseFloat(str.replace(/\./g, '').replace(',', '.')); return negativo ? -Math.abs(v) : v; }
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(str)) { const v = parseFloat(str.replace(/,/g, '')); return negativo ? -Math.abs(v) : v; }
   const v = parseFloat(str);
   return negativo ? -Math.abs(v) : v;
 }
